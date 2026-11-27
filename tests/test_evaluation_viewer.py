@@ -315,6 +315,125 @@ def test_plot_uses_one_metric_per_axis_and_matching_colors_and_time(tmp_path):
     plt.close(plot.figure)
 
 
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("point_estimate", ["mean", "median"])
+def test_trajectory_legend_identifies_saved_estimate_without_changing_metric_labels(
+    tmp_path, language, point_estimate
+):
+    directory = _write_csvs(tmp_path)
+    for method, count in (("vi", 4), ("mcmc", 7)):
+        table = pd.read_csv(directory / "smc.csv")
+        table["inference_method"] = method
+        table["configured_observation_count"] = count
+        table.to_csv(directory / f"{method}.csv", index=False)
+    for path in directory.glob("*.csv"):
+        table = pd.read_csv(path)
+        table["point_estimate"] = point_estimate
+        table["position_error_m"] = np.hypot(
+            table[f"x_{point_estimate}"] - table["x_actual"],
+            table[f"y_{point_estimate}"] - table["y_actual"],
+        )
+        table.to_csv(path, index=False)
+    data = _module().load_evaluation_directory(directory)
+    plotting = importlib.import_module("evaluation_viewer.plot_view")
+    options = importlib.import_module("evaluation_viewer.settings").ViewerOptions(
+        language=language, single_metric_layout=False
+    )
+    model_name = "Bayessches CTRV" if language == "de" else "Bayesian CTRV"
+    estimate_name = (
+        {"mean": "Mittelwert", "median": "Median"}[point_estimate]
+        if language == "de"
+        else point_estimate
+    )
+    plot = plotting.EvaluationPlot()
+    try:
+        plot.draw(data, 1, options, tuple(data.models))
+        labels = [
+            entry.get_text() for entry in plot.trajectory_axis.get_legend().get_texts()
+        ]
+        assert labels[-4:] == [
+            f"IMM ({estimate_name})",
+            f"{model_name} (SMC, {estimate_name})",
+            f"{model_name} (VI, T=4, {estimate_name})",
+            f"{model_name} (MCMC, T=7, {estimate_name})",
+        ]
+        assert labels[0] == (
+            "Referenztrajektorie" if language == "de" else "Reference trajectory"
+        )
+        for axis in plot.metric_axes:
+            legend = axis.get_legend()
+            horizon_label = (
+                "Vorhersagehorizont" if language == "de" else "Forecast horizon"
+            )
+            assert legend.get_title().get_text() == f"{horizon_label}: H = 2"
+            assert legend.get_alignment() == "left"
+            assert [entry.get_text() for entry in axis.get_legend().get_texts()] == [
+                "IMM",
+                f"{model_name} (SMC)",
+                f"{model_name} (VI, T=4)",
+                f"{model_name} (MCMC, T=7)",
+            ]
+        for line, model in zip(
+            plot.trajectory_axis.lines[-4:], data.models.values(), strict=True
+        ):
+            np.testing.assert_allclose(line.get_xydata(), model.forecasts[1])
+    finally:
+        plt.close(plot.figure)
+
+
+@pytest.mark.parametrize("single_metric_layout", [False, True])
+@pytest.mark.parametrize("show_forecasts", [False, True])
+def test_metric_and_trajectory_models_are_independent(
+    tmp_path, single_metric_layout, show_forecasts
+):
+    data = _module().load_evaluation_directory(_write_csvs(tmp_path))
+    plotting = importlib.import_module("evaluation_viewer.plot_view")
+    options = importlib.import_module("evaluation_viewer.settings").ViewerOptions(
+        single_metric_layout=single_metric_layout
+    )
+    trajectory_models = ("Bayesian CTRV (SMC)",) if show_forecasts else ()
+    plot = plotting.EvaluationPlot()
+    try:
+        plot.draw(data, 1, options, ("IMM",), trajectory_models=trajectory_models)
+        trajectory_lines = {
+            line.get_label(): line for line in plot.trajectory_axis.lines
+        }
+        assert "Reference trajectory" in trajectory_lines
+        assert "IMM" not in trajectory_lines
+        assert ("Bayesian CTRV (SMC)" in trajectory_lines) is show_forecasts
+        if show_forecasts:
+            np.testing.assert_allclose(
+                trajectory_lines["Bayesian CTRV (SMC)"].get_xydata(),
+                data.models["Bayesian CTRV (SMC)"].forecasts[1],
+            )
+            assert trajectory_lines["Bayesian CTRV (SMC)"].get_color() == (
+                data.models["Bayesian CTRV (SMC)"].color
+            )
+        for axis in plot.metric_axes:
+            if axis.get_visible():
+                assert [
+                    entry.get_text() for entry in axis.get_legend().get_texts()
+                ] == ["IMM"]
+                np.testing.assert_allclose(
+                    axis.lines[0].get_ydata(),
+                    data.models["IMM"].metrics[
+                        options.top_metric
+                        if axis is plot.metric_axes[0]
+                        else options.bottom_metric
+                    ],
+                )
+        plot.draw(
+            data,
+            1,
+            replace(options, show_reference_trajectory=False),
+            ("IMM",),
+            trajectory_models=(),
+        )
+        assert plot.trajectory_axis.get_legend() is None
+    finally:
+        plt.close(plot.figure)
+
+
 def test_single_metric_layout_places_metric_above_trajectory_and_restores_view(
     tmp_path,
 ):
@@ -773,6 +892,9 @@ def test_all_forecast_lines_keep_only_future_points_without_origin_connections(
     plot = plotting.EvaluationPlot()
     try:
         plot.draw(data, 1, options, tuple(data.models))
+        assert plot.metric_axes[0].get_legend().get_title().get_text() == (
+            f"Forecast horizon: H = {prediction_count}"
+        )
         lines = {line.get_label(): line for line in plot.trajectory_axis.lines}
         expected = {
             "IMM": [[26.0, 5.0], [38.0, 10.0]],
@@ -1386,6 +1508,8 @@ def test_viewer_loads_selected_observations_and_retains_data_on_file_error(
     app.load_directory()
     _finish_loading(app)
     loaded = app.data
+    assert app.selected_models == tuple(loaded.models)
+    assert app.selected_trajectory_models == tuple(loaded.models)
     assert app.playback.interval_ms == 750
     np.testing.assert_allclose(loaded.observations.positions[1], [5.5, 0.5])
     assert counts == [2]
@@ -1480,6 +1604,7 @@ def test_viewer_opens_without_loading_or_creating_plots_until_requested(
         app._load_inputs = []
         app.load_button = Widget()
         app.model_variables = {}
+        app.trajectory_model_variables = {}
         app.metric_choices = {app.tr(value): key for key, value in gui.METRICS.items()}
         app.metric_variables = {
             key: Widget(value=app.tr(gui.METRICS[getattr(app.options, key)]))
@@ -1690,6 +1815,7 @@ def test_language_menu_callbacks_retain_menus_variables_and_sidebar_drafts(monke
 
     def rebuild():
         app.model_variables = {"IMM": Variable(True)}
+        app.trajectory_model_variables = {"IMM": Variable(False)}
         app.metric_choices = {app.tr("ADE"): "ade_m", app.tr("FDE"): "fde_m"}
         app.metric_variables = {"top_metric": Variable("ADE")}
 
@@ -1703,6 +1829,7 @@ def test_language_menu_callbacks_retain_menus_variables_and_sidebar_drafts(monke
     app._analysis_active = True
     app._sync_load_controls()
     app.model_variables["IMM"].set(False)
+    app.trajectory_model_variables["IMM"].set(True)
     app.metric_variables["top_metric"].set("FDE")
     for selection, language, headings in (
         ("Deutsch", "de", ["Datei", "Ansicht", "Einstellungen", "Sprache", "Hilfe"]),
@@ -1719,6 +1846,7 @@ def test_language_menu_callbacks_retain_menus_variables_and_sidebar_drafts(monke
         assert language_variable.get() == language
         assert app.options.language == language
         assert app.model_variables["IMM"].get() is False
+        assert app.trajectory_model_variables["IMM"].get() is True
         assert app.metric_variables["top_metric"].get() == "FDE"
         assert app.options.metric_window_width == 120.0
         assert (
@@ -1833,6 +1961,116 @@ def test_model_selection_updates_immediately_and_keeps_at_least_one_model(monkey
     assert choices == {"IMM": True, "SMC": False}
     assert refreshed == [("IMM",)]
     assert errors
+
+
+@pytest.mark.parametrize("trajectory", [False, True])
+@pytest.mark.parametrize("playing", [False, True])
+def test_model_columns_apply_independently_without_pausing(trajectory, playing):
+    pytest.importorskip("tkinter")
+    from types import SimpleNamespace
+
+    gui = importlib.import_module("evaluation_viewer.gui")
+    app = gui.EvaluationViewer.__new__(gui.EvaluationViewer)
+    app.root = _Clock()
+    app._loading = False
+    app.data = object()
+    app.options = gui.ViewerOptions()
+    app.selected_models = app.selected_trajectory_models = ("IMM", "SMC")
+    app.model_variables = {
+        "IMM": SimpleNamespace(get=lambda: True),
+        "SMC": SimpleNamespace(get=lambda: False),
+    }
+    app.trajectory_model_variables = {
+        "IMM": SimpleNamespace(get=lambda: False),
+        "SMC": SimpleNamespace(get=lambda: True),
+    }
+    frames = []
+    app._frame = frames.append
+    app.navigation = SimpleNamespace(set_follow_ship=lambda value: None)
+    app.playback = importlib.import_module("evaluation_viewer.session").Playback(
+        app.root, 4, app._frame
+    )
+    app.playback.seek(1)
+    if playing:
+        app.playback.start()
+    timers = tuple(app.root.pending)
+    app._models_selected(trajectory=trajectory)
+    assert app.selected_models == (("IMM", "SMC") if trajectory else ("IMM",))
+    assert app.selected_trajectory_models == (
+        ("SMC",) if trajectory else ("IMM", "SMC")
+    )
+    assert frames[-1] == 1
+    assert app.playback.index == 1
+    assert app.playback.playing is playing
+    assert tuple(app.root.pending) == timers
+    if trajectory:
+        app.trajectory_model_variables["SMC"] = SimpleNamespace(get=lambda: False)
+        app._models_selected(trajectory=True)
+        assert app.selected_trajectory_models == ()
+        assert app.selected_models == ("IMM", "SMC")
+    if playing:
+        app.root.tick()
+        assert app.playback.index == 2
+        assert len(app.root.pending) == 1
+    app.playback.close()
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_model_choices_use_two_checkbox_columns_with_independent_callbacks(
+    monkeypatch, language
+):
+    pytest.importorskip("tkinter")
+    from types import SimpleNamespace
+
+    gui = importlib.import_module("evaluation_viewer.gui")
+    widgets = []
+
+    class Widget:
+        def __init__(self, parent=None, **options):
+            self.options = options
+            self.position = {}
+            widgets.append(self)
+
+        def grid(self, **position):
+            self.position = position
+
+    class Variable:
+        def __init__(self, parent, value):
+            self.value = value
+
+        def get(self):
+            return self.value
+
+        def set(self, value):
+            self.value = value
+
+    monkeypatch.setattr(gui.tk, "Label", Widget)
+    monkeypatch.setattr(gui.tk, "Checkbutton", Widget)
+    monkeypatch.setattr(gui.tk, "BooleanVar", Variable)
+    app = gui.EvaluationViewer.__new__(gui.EvaluationViewer)
+    app.root = object()
+    app.options = gui.ViewerOptions(language=language)
+    app.data = SimpleNamespace(models={"IMM": None, "Bayesian CTRV (SMC)": None})
+    app.plot = importlib.import_module("evaluation_viewer.plot_view").EvaluationPlot
+    app.selected_models = app.selected_trajectory_models = tuple(app.data.models)
+    app._load_inputs = []
+    calls = []
+    app._models_selected = lambda *, trajectory=False: calls.append(trajectory)
+    app._build_model_choices(SimpleNamespace(columnconfigure=lambda *a, **k: None))
+    headers = [widget.options["text"] for widget in widgets[:3]]
+    assert headers == (
+        ["Modell", "Metrik", "Trajektorie"]
+        if language == "de"
+        else ["Model", "Metric", "Trajectory"]
+    )
+    checkboxes = [widget for widget in widgets if "variable" in widget.options]
+    assert [widget.position["column"] for widget in checkboxes] == [1, 2, 1, 2]
+    assert [widget.position["row"] for widget in checkboxes] == [1, 1, 2, 2]
+    assert all(widget.options["variable"].get() for widget in checkboxes)
+    assert len(app._load_inputs) == 4
+    for widget in checkboxes:
+        widget.options["command"]()
+    assert calls == [False, True, False, True]
 
 
 @pytest.fixture

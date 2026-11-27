@@ -102,10 +102,12 @@ class EvaluationPlot:
             axis.set_navigate(visible)
         self._single_metric_layout = single_metric_layout
 
-    def draw(self, data, index, options, selected_models):
-        """Plot saved runs at the same origin, preserving each recorded estimate."""
+    def draw(self, data, index, options, selected_models, *, trajectory_models=None):
+        """Plot independently selected metrics and saved future positions."""
         if not selected_models:
             raise ValueError("Select at least one model.")
+        if trajectory_models is None:
+            trajectory_models = selected_models
         view_config = (
             options.single_metric_layout,
             options.ship_view_span,
@@ -188,7 +190,7 @@ class EvaluationPlot:
                         ),
                         zorder=4,
                     )
-        for label in selected_models:
+        for label in trajectory_models:
             model = data.models[label]
             forecast = model.forecasts[index]
             axis.plot(
@@ -220,7 +222,20 @@ class EvaluationPlot:
             axis.set_xlim(center[0] - half_x, center[0] + half_x)
             axis.set_ylim(center[1] - half_y, center[1] + half_y)
         if options.show_trajectory_legend:
-            axis.legend(loc="upper right", fontsize=8)
+            forecast_labels = {
+                self._model_label(label, language): self._model_label(
+                    label, language, point_estimate=data.models[label].point_estimate
+                )
+                for label in trajectory_models
+            }
+            handles, labels = axis.get_legend_handles_labels()
+            if handles:
+                axis.legend(
+                    handles,
+                    [forecast_labels.get(label, label) for label in labels],
+                    loc="upper right",
+                    fontsize=8,
+                )
         left, right = 0.0, float(data.elapsed[-1]) or 1.0
         if options.follow_metric_time:
             left = max(0, current - 0.9 * options.metric_window_width)
@@ -270,7 +285,7 @@ class EvaluationPlot:
                 )
                 # Reserve space below the model legend, independently for each metric.
                 fraction = (
-                    min(0.7, 0.12 + 0.08 * len(selected_models))
+                    min(0.7, 0.12 + 0.08 * (len(selected_models) + 1))
                     if options.show_metric_legend
                     else 0.04
                 )
@@ -278,14 +293,30 @@ class EvaluationPlot:
                     lower, lower + (upper - lower + 0.05 * span) / (1 - fraction)
                 )
             if options.show_metric_legend:
-                axis.legend(loc="upper right", fontsize=8)
+                axis.legend(
+                    loc="upper right",
+                    fontsize=8,
+                    title=text("Forecast horizon: H = {count}", language).format(
+                        count=data.prediction_counts[index]
+                    ),
+                    title_fontsize=8,
+                    alignment="left",
+                )
 
     @staticmethod
-    def _model_label(label, language):
-        return (
+    def _model_label(label, language, *, point_estimate=None):
+        label = (
             label.replace("Bayesian CTRV", "Bayessches CTRV", 1)
             if language == "de"
             else label
+        )
+        if point_estimate is None:
+            return label
+        estimate = text(point_estimate, language)
+        return (
+            f"{label[:-1]}, {estimate})"
+            if label.endswith(")")
+            else f"{label} ({estimate})"
         )
 
 

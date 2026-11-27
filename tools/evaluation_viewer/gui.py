@@ -37,6 +37,7 @@ class EvaluationViewer:
         self._playback_settings_dialog = None
         self._help_window = None
         self.selected_models = ()
+        self.selected_trajectory_models = ()
         self._closed = False
         self._loading = False
         self._analysis_active = False
@@ -187,20 +188,8 @@ class EvaluationViewer:
         self._observation_inputs = observation_row.winfo_children()
         self._load_inputs.extend(self._observation_inputs)
         self._source_inputs = self._load_inputs.copy()
-        group = self._section(body, "Models")
-        self.model_variables = {}
-        if self.data is None:
-            self._label(group, "No data loaded")
-        else:
-            for label in self.data.models:
-                variable = tk.BooleanVar(self.root, value=label in self.selected_models)
-                self.model_variables[label] = variable
-                self._check(
-                    group,
-                    self.plot._model_label(label, self.options.language),
-                    variable,
-                    translated=True,
-                )
+        group = self._section(body, "Plots")
+        self._build_model_choices(group)
         group = self._section(body, "Metric diagrams")
         available = self.data.available_metrics if self.data else METRICS
         self.metric_choices = {
@@ -236,22 +225,49 @@ class EvaluationViewer:
         self._sync_load_controls()
         form.bind_mouse_wheel()
 
-    def _check(self, group, source, variable, *, translated=False):
-        checkbox = tk.Checkbutton(
-            group,
-            text=source if translated else self.tr(source),
-            variable=variable,
-            command=self._models_selected,
-            bg=view.CONTROL_BACKGROUND,
-            activebackground=view.CONTROL_BACKGROUND,
-            fg=view.TEXT_COLOR,
-            font=view.FONT,
-            anchor="w",
-            justify="left",
-            wraplength=255,
-        )
-        checkbox.pack(fill="x", pady=2)
-        self._load_inputs.append(checkbox)
+    def _build_model_choices(self, group):
+        self.model_variables = {}
+        self.trajectory_model_variables = {}
+        if self.data is None:
+            self._label(group, "No data loaded")
+            return
+        group.columnconfigure(0, weight=1)
+        style = {
+            "bg": view.CONTROL_BACKGROUND,
+            "fg": view.TEXT_COLOR,
+            "font": view.FONT,
+        }
+        for column, source in enumerate(("Model", "Metric", "Trajectory")):
+            tk.Label(group, text=self.tr(source), **style).grid(
+                row=0, column=column, sticky="w" if column == 0 else "", pady=(0, 5)
+            )
+        for row, label in enumerate(self.data.models, start=1):
+            display_label = self.plot._model_label(label, self.options.language)
+            tk.Label(
+                group,
+                text=display_label.replace(" (", "\n(", 1),
+                anchor="w",
+                justify="left",
+                wraplength=130,
+                **style,
+            ).grid(row=row, column=0, sticky="w", padx=(0, 4), pady=3)
+            for column, variables, selected in (
+                (1, self.model_variables, self.selected_models),
+                (2, self.trajectory_model_variables, self.selected_trajectory_models),
+            ):
+                variable = tk.BooleanVar(self.root, value=label in selected)
+                variables[label] = variable
+                checkbox = tk.Checkbutton(
+                    group,
+                    variable=variable,
+                    command=lambda trajectory=column == 2: self._models_selected(
+                        trajectory=trajectory
+                    ),
+                    activebackground=view.CONTROL_BACKGROUND,
+                    **style,
+                )
+                checkbox.grid(row=row, column=column, pady=3)
+                self._load_inputs.append(checkbox)
 
     def _build_timeline(self):
         from .plot_view import PlaybackBar
@@ -722,6 +738,7 @@ class EvaluationViewer:
             self.playback.close()
         self.data = data
         self.selected_models = tuple(data.models)
+        self.selected_trajectory_models = tuple(data.models)
         self.options = replace(
             self.options,
             top_metric=self.options.top_metric
@@ -742,22 +759,28 @@ class EvaluationViewer:
         self.toolbar.update()
         self._frame(0)
 
-    def _models_selected(self):
+    def _models_selected(self, *, trajectory=False):
         if self._loading or self.data is None:
             return
-        selected = tuple(
-            label for label, variable in self.model_variables.items() if variable.get()
+        variables = (
+            self.trajectory_model_variables if trajectory else self.model_variables
         )
-        if not selected:
-            for label, variable in self.model_variables.items():
+        selected = tuple(
+            label for label, variable in variables.items() if variable.get()
+        )
+        if not selected and not trajectory:
+            for label, variable in variables.items():
                 variable.set(label in self.selected_models)
             messagebox.showerror(
                 self.tr("Invalid settings"),
-                self.tr("Select at least one model."),
+                self.tr("Select at least one model for the metric diagrams."),
                 parent=self.root,
             )
             return
-        self.selected_models = selected
+        if trajectory:
+            self.selected_trajectory_models = selected
+        else:
+            self.selected_models = selected
         self._refresh_plots()
 
     def _refresh_plots(self):
@@ -767,7 +790,13 @@ class EvaluationViewer:
             self._frame(self.playback.index)
 
     def _frame(self, index):
-        self.plot.draw(self.data, index, self.options, self.selected_models)
+        self.plot.draw(
+            self.data,
+            index,
+            self.options,
+            self.selected_models,
+            trajectory_models=self.selected_trajectory_models,
+        )
         observation_count, maximum_observation_count = (
             [
                 int((self.data.observations.time_seconds <= origin + 1e-6).sum())
@@ -894,6 +923,10 @@ class EvaluationViewer:
         model_draft = {
             label: variable.get() for label, variable in self.model_variables.items()
         }
+        trajectory_draft = {
+            label: variable.get()
+            for label, variable in self.trajectory_model_variables.items()
+        }
         metric_draft = {
             key: self.metric_choices.get(variable.get())
             for key, variable in self.metric_variables.items()
@@ -902,6 +935,8 @@ class EvaluationViewer:
         self._build_sidebar()
         for label, value in model_draft.items():
             self.model_variables[label].set(value)
+        for label, value in trajectory_draft.items():
+            self.trajectory_model_variables[label].set(value)
         for key, value in metric_draft.items():
             if value is not None:
                 self.metric_variables[key].set(self.tr(METRICS[value]))
