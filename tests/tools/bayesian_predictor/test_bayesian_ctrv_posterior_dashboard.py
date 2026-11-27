@@ -1169,6 +1169,133 @@ def test_metrics_history_uses_forecast_origins_and_complete_horizons(metric_dash
     assert loads == [1, 2, 3, 4, 5]
 
 
+@pytest.mark.parametrize("energy_enabled", [False, True])
+def test_metric_scale_changes_preserve_signed_scores_playback_and_cached_forecasts(
+    metric_dashboard, monkeypatch, energy_enabled
+):
+    dashboard = _load_dashboard_module()
+    figure, navigator, loads = metric_dashboard
+    navigator.group_selector.set_active(2)
+    origins = np.arange(4.0)
+    histories = {
+        name: np.array([0.0, 0.05, 4.0, 3000.0]) for name in dashboard.METRIC_CURVES
+    }
+    histories["show_metric_nlpd"] = np.array([-2.0, 0.0, 5.0, 3800.0])
+    histories["show_metric_student_t_nlpd"] = np.array([-1.0, 0.0, 4.0, 20.0])
+    monkeypatch.setattr(
+        navigator,
+        "_metric_history",
+        lambda: (origins, histories, 2.0, "Forecast origin time [s]"),
+    )
+    _set_metric_display(navigator, show_metric_energy_score=energy_enabled)
+    previous_count, previous_loads = navigator.observation_count, loads.copy()
+    navigator._is_playing = True
+    for scale in ("symlog", "linear"):
+        navigator.set_metric_y_scale(scale)
+        figure.canvas.draw()
+        assert navigator.is_playing
+        assert navigator.observation_count == previous_count and loads == previous_loads
+        for axis in (*navigator.metric_axes, navigator.metric_density_axis):
+            if not axis.get_visible():
+                continue
+            assert axis.get_yscale() == scale
+            for line in axis.lines:
+                if line.get_label().startswith("_"):
+                    continue
+                assert line.get_marker() in ("None", "", " ")
+                assert line.get_linestyle() == "-"
+                pixels = axis.transData.transform(line.get_xydata())
+                assert np.isfinite(pixels).all()
+        nlpd_axis = (
+            navigator.metric_density_axis
+            if energy_enabled
+            else navigator.metric_axes[1]
+        )
+        assert nlpd_axis.get_ylim()[0] <= -2 and nlpd_axis.get_ylim()[1] >= 3800
+        nlpd_line = next(
+            line for line in nlpd_axis.lines if line.get_label() == "NLPD (Gaussian)"
+        )
+        np.testing.assert_array_equal(
+            nlpd_line.get_ydata(), histories["show_metric_nlpd"]
+        )
+        student_line = next(
+            line
+            for line in nlpd_axis.lines
+            if line.get_label() == "NLPD (Student-t, ν=5)"
+        )
+        np.testing.assert_array_equal(
+            student_line.get_ydata(), histories["show_metric_student_t_nlpd"]
+        )
+        curves = [
+            line
+            for axis in (*navigator.metric_axes, navigator.metric_density_axis)
+            for line in axis.lines
+            if not line.get_label().startswith("_")
+        ]
+        assert (
+            len({line.get_color() for line in curves})
+            == len(curves)
+            == (6 if energy_enabled else 5)
+        )
+        renderer = figure.canvas.get_renderer()
+        for legend_axis in navigator.metric_axes:
+            legend_bottom = legend_axis.get_legend().get_window_extent(renderer).y0
+            targets = [legend_axis]
+            if legend_axis is navigator.metric_axes[1] and energy_enabled:
+                targets.append(navigator.metric_density_axis)
+            for target in targets:
+                for line in target.lines:
+                    if not line.get_label().startswith("_"):
+                        assert (
+                            target.transData.transform(line.get_xydata())[:, 1].max()
+                            < legend_bottom - 4
+                        )
+    with pytest.raises(ValueError, match="linear.*symlog"):
+        navigator.set_metric_y_scale("log")
+    assert navigator.metric_y_scale == "linear"
+    navigator._is_playing = False
+
+
+@pytest.mark.parametrize("energy_enabled", [False, True])
+def test_student_t_nlpd_matches_forecast_covariance_and_uses_nlpd_axis(
+    metric_dashboard, energy_enabled
+):
+    from scipy.stats import multivariate_t
+
+    dashboard = _load_dashboard_module()
+    _, navigator, _ = metric_dashboard
+    navigator.slider.set_val(2)
+    navigator.show_selected_observation_count(None)
+    update = navigator._updates_by_count[2]
+    samples = update.forecast.posterior_positions
+    means, covariances = dashboard.validation_metrics.latent_position_moments(
+        samples[:, :, 0], samples[:, :, 1]
+    )
+    targets = dashboard._forecast_reference_positions(navigator.trajectory, update)
+    expected = np.mean(
+        [
+            -multivariate_t.logpdf(target, loc=mean, shape=covariance * 3 / 5, df=5)
+            for target, mean, covariance in zip(
+                targets, means, covariances, strict=True
+            )
+        ]
+    )
+    assert navigator._forecast_metrics_by_count[
+        2
+    ].student_t_negative_log_predictive_density == pytest.approx(expected)
+    _set_metric_display(
+        navigator,
+        show_metric_energy_score=energy_enabled,
+        show_metric_nlpd=False,
+        show_metric_student_t_nlpd=True,
+    )
+    navigator.group_selector.set_active(2)
+    navigator.figure.canvas.draw()
+    axis = navigator.metric_density_axis if energy_enabled else navigator.metric_axes[1]
+    assert navigator.metric_density_axis.get_visible() == energy_enabled
+    assert axis.get_legend_handles_labels()[1] == ["NLPD (Student-t, ν=5)"]
+
+
 def test_metric_time_window_follows_slider_and_reuses_forecasts(
     metric_dashboard, monkeypatch
 ):
@@ -1207,7 +1334,7 @@ def test_metric_time_window_follows_slider_and_reuses_forecasts(
     assert loads == [1, 2, 3, 4, 5]
 
 
-def test_first_scored_forecast_is_visible_as_an_isolated_point(metric_dashboard):
+def test_first_scored_forecast_is_retained_without_a_point_marker(metric_dashboard):
     _, navigator, _ = metric_dashboard
     navigator.slider.set_val(2)
     navigator.show_selected_observation_count(None)
@@ -1218,10 +1345,10 @@ def test_first_scored_forecast_is_visible_as_an_isolated_point(metric_dashboard)
         for line in axis.lines
         if not line.get_label().startswith("_")
     ]
-    assert len(lines) == 5
+    assert len(lines) == 6
     for line in lines:
         assert np.count_nonzero(np.isfinite(line.get_ydata())) == 1
-        assert line.get_marker() not in (None, "None", "none", "", " ")
+        assert line.get_marker() in (None, "None", "none", "", " ")
 
 
 def test_metric_redraws_reuse_scores_and_coverage_follows_slider(
@@ -1362,6 +1489,7 @@ def test_metrics_empty_states_before_evaluation(metric_dashboard):
                 "fde",
                 "energy_score",
                 "nlpd",
+                "student_t_nlpd",
             )
         },
     )

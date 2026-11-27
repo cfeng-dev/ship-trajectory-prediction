@@ -99,6 +99,29 @@ def test_student_t_scores_match_density_and_integrated_projected_cdf(covariance)
     assert values["student_t_negative_log_predictive_density"][0] == pytest.approx(
         expected_nlpd
     )
+    recovered = metrics.student_t_nlpd_from_gaussian(
+        values["negative_log_predictive_density"],
+        values["squared_mahalanobis_distance"],
+    )
+    np.testing.assert_allclose(recovered, [expected_nlpd], rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "gaussian_nlpd,distance",
+    [
+        ([1], [1, 2]),
+        ([np.nan], [1]),
+        ([np.inf], [1]),
+        ([1], [np.nan]),
+        ([1], [np.inf]),
+        ([1], [-1]),
+    ],
+)
+def test_student_t_recovery_requires_finite_matching_scores_and_distances(
+    gaussian_nlpd, distance
+):
+    with pytest.raises(ValueError, match="finite|matching|nonnegative"):
+        metrics.student_t_nlpd_from_gaussian(gaussian_nlpd, distance)
 
 
 def test_gaussian_energy_matches_centered_isotropic_analytic_score():

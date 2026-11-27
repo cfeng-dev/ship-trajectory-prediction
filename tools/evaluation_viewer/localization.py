@@ -29,6 +29,9 @@ GERMAN = {
     "Upper diagram": "Oberes Diagramm",
     "Lower diagram": "Unteres Diagramm",
     "Metric time axis": "Metrik-Zeitachse",
+    "Metric Y axis": "Metrik-Y-Achse",
+    "metric_y_scale must be 'linear' or 'symlog'.": "Die Metrik-Y-Achse muss 'linear' oder 'symlog' verwenden.",
+    "coordinate_display_mode must be 'm' or 'km'.": "Die Koordinatendarstellung muss 'm' oder 'km' verwenden.",
     "Follow metric time": "Metrikzeit verfolgen",
     "Window width [s]": "Fensterbreite [s]",
     "Trajectory view": "Trajektorienansicht",
@@ -120,13 +123,8 @@ HELP_SECTIONS = (
             ),
             (
                 "View",
-                "Show or hide the sidebar and open plot display settings.",
-                "Seitenleiste ein- oder ausblenden und die Plot-Darstellung einstellen.",
-            ),
-            (
-                "Settings",
-                "Open Playback to set the wait between displayed forecast origins in seconds.",
-                "Unter Wiedergabe die Wartezeit zwischen angezeigten Prognosestartpunkten in Sekunden einstellen.",
+                "Show or hide the sidebar, choose coordinate units and metric Y-axis scaling, adjust playback speed or open plot display settings.",
+                "Seitenleiste ein- oder ausblenden, Koordinateneinheiten und Metrik-Y-Achse wählen, Wiedergabegeschwindigkeit oder Plot-Darstellung einstellen.",
             ),
             (
                 "Language",
@@ -220,8 +218,8 @@ HELP_SECTIONS = (
             ),
             (
                 "NLPD",
-                "Mean negative log predictive density over the horizon; smaller is better. Gaussian and Student-t scores are separate choices. Student-t requires complete saved scores for every model.",
-                "Mittlere negative logarithmische Vorhersagedichte über den Horizont; kleiner ist besser. Gauß- und Student-t-Scores sind getrennt wählbar. Student-t erfordert vollständige gespeicherte Scores für alle Modelle.",
+                "Mean negative log predictive density over the horizon; smaller is better. Gaussian and Student-t scores are separate choices. Student-t requires complete saved scores or sufficient Gaussian evaluation data for every model.",
+                "Mittlere negative logarithmische Vorhersagedichte über den Horizont; kleiner ist besser. Gauß- und Student-t-Scores sind getrennt wählbar. Student-t benötigt für alle Modelle gespeicherte Scores oder ausreichende Gauß-Kennwerte zur Nachberechnung.",
             ),
             (
                 "Runtime",
@@ -238,6 +236,16 @@ HELP_SECTIONS = (
     (
         "Plot display",
         (
+            (
+                "Coordinate display",
+                "View → Coordinate display selects Local [m] or Local [km] for the trajectory axes. Metric units stay as labeled. Follow-ship view span is always entered in meters. Switching units preserves playback and manual zoom.",
+                "Ansicht → Koordinatendarstellung wählt Lokal [m] oder Lokal [km] für die Trajektorienachsen. Die Einheiten der Metriken bleiben wie beschriftet. Die Ansichtsspanne beim Schiffverfolgen wird immer in Metern eingegeben. Ein Einheitenwechsel erhält Wiedergabe und manuellen Zoom.",
+            ),
+            (
+                "Metric Y axis",
+                "View → Metric Y axis switches the metric diagrams between linear (default) and symlog. Symlog makes small and large values easier to compare while preserving zero and negative scores. Changes apply immediately without pausing playback.",
+                "Ansicht → Metrik-Y-Achse schaltet die Metrikdiagramme zwischen linear (Standard) und symlog um. Symlog erleichtert den Vergleich kleiner und großer Werte und zeigt auch Null und negative Scores. Änderungen wirken sofort, ohne die Wiedergabe zu pausieren.",
+            ),
             (
                 "Plot layout",
                 "Default: one full-width metric above the trajectory. Disable One metric above trajectory for a trajectory on the left and two metrics on the right.",

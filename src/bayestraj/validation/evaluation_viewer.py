@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from bayestraj.validation import comparison, runtime_plotting
+from bayestraj.validation.metrics import student_t_nlpd_from_gaussian
 
 STUDENT_T_COLUMN = "student_t_negative_log_predictive_density"
 
@@ -113,6 +114,23 @@ def _read_observation_history(path, origins):
     return ObservationHistory(values[:, 0].copy(), values[:, 1:].copy())
 
 
+def _with_student_t_nlpd(table):
+    """Recover missing legacy scores in memory when their Gaussian geometry exists."""
+    distance_column = "squared_mahalanobis_distance"
+    if STUDENT_T_COLUMN in table or distance_column not in table:
+        return table
+    try:
+        distance = pd.to_numeric(table[distance_column], errors="raise").to_numpy(
+            dtype=float
+        )
+        scores = student_t_nlpd_from_gaussian(
+            table["negative_log_predictive_density"].to_numpy(dtype=float), distance
+        )
+    except (TypeError, ValueError):
+        return table
+    return table.assign(**{STUDENT_T_COLUMN: scores})
+
+
 def load_evaluation_directory(
     directory: str | Path,
     *,
@@ -128,6 +146,7 @@ def load_evaluation_directory(
     progress("Loading evaluation CSVs …")
     tables = comparison.read_model_comparison_directory(directory)
     progress("Preparing metrics …")
+    tables = {label: _with_student_t_nlpd(table) for label, table in tables.items()}
     first = next(iter(tables.values()))
     origins = np.unique(first["forecast_origin_seconds"].to_numpy(dtype=float))
     if observations_csv:

@@ -267,6 +267,14 @@ POSTERIOR_HELP_SECTIONS = (
                 "Choose individual metrics in Plot display. Changing their visibility reuses the computed forecasts.",
             ),
             (
+                "NLPD (Student-t, ν=5)",
+                "Student-t NLPD uses ν = 5 and the same predictive mean and covariance as Gaussian NLPD. Select each independently in Plot display. Both use the right axis with Energy Score, otherwise the left. All metric curves are solid and have distinct colors.",
+            ),
+            (
+                "Metric Y axis",
+                "View → Metric Y axis selects linear (default) or symlog. Symlog supports zero and negative scores. Metric curves have no point markers; changing the scale reuses cached forecasts and preserves playback.",
+            ),
+            (
                 "Reference trajectory",
                 "Dashed gray reference path; visibility does not affect inference or evaluation",
             ),

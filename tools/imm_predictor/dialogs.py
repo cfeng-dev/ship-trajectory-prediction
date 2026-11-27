@@ -604,11 +604,11 @@ IMM_HELP_SECTIONS = (
             ),
             (
                 "Forecast summaries / metrics",
-                "ADE, FDE and RMSE always evaluate the cached fused IMM mean, matching scripts/model_evaluation/imm.py. Energy Score, NLPD and coverage use the Gaussian mean and covariance. No score changes when forecast lines are hidden or the displayed path count changes",
+                "ADE, FDE and RMSE always evaluate the cached fused IMM mean, matching scripts/model_evaluation/imm.py. Energy Score, Gaussian NLPD and coverage use the Gaussian mean and covariance. Student-t NLPD uses ν = 5 with the same mean and covariance. No score changes when forecast lines are hidden or the displayed path count changes",
             ),
             (
                 "Metrics view",
-                "Select Metrics below the plots for forecast errors and probabilistic scores over forecast-origin time. Choose individual curves in Plot display. NLPD uses the right axis when Energy Score is also selected, otherwise the left axis",
+                "Select Metrics below the plots for forecast errors and probabilistic scores over forecast-origin time. Choose individual curves in Plot display. Both NLPD variants use the right axis when Energy Score is also selected, otherwise the left axis. Curves are solid, use distinct colors and have no point markers; View → Metric Y axis selects linear (default) or symlog, including zero and negative scores",
             ),
             (
                 "Follow metric time",

@@ -293,6 +293,8 @@ class EvaluationViewer:
             for menu, index, source in self._menu_label_entries:
                 menu.entryconfigure(index, label=self.tr(source))
             self.language_variable.set(self.options.language)
+            self.metric_scale_variable.set(self.options.metric_y_scale)
+            self.coordinate_variable.set(self.options.coordinate_display_mode)
             return
 
         labels = []
@@ -316,11 +318,39 @@ class EvaluationViewer:
             variable=self.settings_visible,
             command=self.toggle_settings,
         )
+        coordinate_menu = tk.Menu(view_menu, tearoff=0)
+        self.coordinate_variable = tk.StringVar(
+            self.root, value=self.options.coordinate_display_mode
+        )
+        for label, mode in (("Local [m]", "m"), ("Local [km]", "km")):
+            add(
+                coordinate_menu,
+                "radiobutton",
+                label,
+                value=mode,
+                variable=self.coordinate_variable,
+                command=lambda selected=mode: self.set_coordinate_display_mode(
+                    selected
+                ),
+            )
+        add(view_menu, "cascade", "Coordinate display", menu=coordinate_menu)
+        scale_menu = tk.Menu(view_menu, tearoff=0)
+        self.metric_scale_variable = tk.StringVar(
+            self.root, value=self.options.metric_y_scale
+        )
+        for scale in ("linear", "symlog"):
+            add(
+                scale_menu,
+                "radiobutton",
+                scale,
+                value=scale,
+                variable=self.metric_scale_variable,
+                command=lambda selected=scale: self._metric_scale_selected(selected),
+            )
+        add(view_menu, "cascade", "Metric Y axis", menu=scale_menu)
+        add(view_menu, "command", "Playback…", command=self.open_playback_settings)
         add(view_menu, "command", "Plot display…", command=self.open_plot_settings)
         add(menu, "cascade", "View", menu=view_menu)
-        settings_menu = tk.Menu(menu, tearoff=0)
-        add(settings_menu, "command", "Playback…", command=self.open_playback_settings)
-        add(menu, "cascade", "Settings", menu=settings_menu)
         language = tk.Menu(menu, tearoff=0)
         self.language_variable = tk.StringVar(self.root, value=self.options.language)
         for label, value in (("English", "en"), ("Deutsch", "de")):
@@ -576,7 +606,9 @@ class EvaluationViewer:
             options = replace(self.options, **values)
         except (ValueError, TypeError, tk.TclError) as error:
             messagebox.showerror(
-                self.tr("Invalid settings"), str(error), parent=parent or self.root
+                self.tr("Invalid settings"),
+                self.tr(str(error)),
+                parent=parent or self.root,
             )
             return False
         layout_changed = (
@@ -587,6 +619,16 @@ class EvaluationViewer:
             self._build_sidebar()
         self._refresh_plots()
         return True
+
+    def _metric_scale_selected(self, scale):
+        applied = self._apply_plot_options({"metric_y_scale": scale})
+        self.metric_scale_variable.set(self.options.metric_y_scale)
+        return applied
+
+    def set_coordinate_display_mode(self, mode):
+        applied = self._apply_plot_options({"coordinate_display_mode": mode})
+        self.coordinate_variable.set(self.options.coordinate_display_mode)
+        return applied
 
     def _metric_selected(self, key):
         if self._loading:

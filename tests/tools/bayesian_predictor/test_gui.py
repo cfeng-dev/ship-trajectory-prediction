@@ -895,6 +895,7 @@ def _headless_imm_panels(stage, *, figure_size=(10, 6), settings_visible=True):
     view.current_state = None if stage is None else SimpleNamespace(stage=stage)
     view._coordinate_display_mode = "m"
     view._panel_group = "motion"
+    view.metric_y_scale = "linear"
     view._route_has_been_drawn = False
     view._destroyed = view._failed = False
     view._playing = view._suspended = False
@@ -958,6 +959,96 @@ def imm_metric_view():
     finally:
         view.disable_navigation()
         view.figure.clear()
+
+
+@pytest.mark.parametrize("energy_enabled", [False, True])
+def test_imm_metric_scale_changes_keep_playback_and_cached_scores(
+    imm_metric_view, monkeypatch, energy_enabled
+):
+    from dataclasses import replace
+
+    view = imm_metric_view
+    view.store.config = replace(
+        view.store.config, show_metric_energy_score=energy_enabled
+    )
+    view.group_selector.set_active(2)
+    origins = np.arange(4.0)
+    from bayestraj.validation import runtime_plotting
+
+    histories = {
+        name: np.array([0.0, 0.05, 4.0, 3000.0])
+        for name in runtime_plotting.METRIC_CURVES
+    }
+    histories["show_metric_nlpd"] = np.array([-2.0, 0.0, 5.0, 3800.0])
+    histories["show_metric_student_t_nlpd"] = np.array([-1.0, 0.0, 4.0, 20.0])
+    monkeypatch.setattr(view.store, "metric_history", lambda: (origins, histories))
+    previous_state, previous_timer = view.current_state, view._after_id
+    view._playing = True
+    for scale in ("symlog", "linear"):
+        view.set_metric_y_scale(scale)
+        view.figure.canvas.draw()
+        assert view.is_playing and view._after_id == previous_timer
+        assert view.current_state is previous_state
+        for axis in (*view.metric_axes, view.metric_density_axis):
+            if axis.get_visible():
+                assert axis.get_yscale() == scale
+                for line in axis.lines:
+                    if not line.get_label().startswith("_"):
+                        assert line.get_marker() in ("None", "", " ")
+                        assert line.get_linestyle() == "-"
+                        assert np.isfinite(
+                            axis.transData.transform(line.get_xydata())
+                        ).all()
+        nlpd_axis = view.metric_density_axis if energy_enabled else view.metric_axes[1]
+        assert nlpd_axis.get_ylim()[0] <= -2 and nlpd_axis.get_ylim()[1] >= 3800
+    with pytest.raises(ValueError, match="linear.*symlog"):
+        view.set_metric_y_scale("log")
+    assert view.metric_y_scale == "linear"
+    view._playing = False
+
+
+@pytest.mark.parametrize("energy_enabled", [False, True])
+def test_imm_student_t_nlpd_matches_forecast_covariance_and_uses_nlpd_axis(
+    imm_metric_view, energy_enabled
+):
+    from dataclasses import replace
+
+    from scipy.stats import multivariate_t
+
+    view = imm_metric_view
+    stage = view.current_state.stage
+    forecast = stage.forecast
+    indices = np.arange(
+        stage.observation_count, stage.observation_count + len(forecast.position_means)
+    )
+    targets = np.column_stack(
+        (view.store.reference.x_meters[indices], view.store.reference.y_meters[indices])
+    )
+    expected = np.mean(
+        [
+            -multivariate_t.logpdf(target, loc=mean, shape=covariance * 3 / 5, df=5)
+            for target, mean, covariance in zip(
+                targets,
+                forecast.position_means,
+                forecast.position_covariances,
+                strict=True,
+            )
+        ]
+    )
+    assert view.store._metrics_for_stage(
+        stage
+    ).student_t_negative_log_predictive_density == pytest.approx(expected)
+    view.store.config = replace(
+        view.store.config,
+        show_metric_energy_score=energy_enabled,
+        show_metric_nlpd=False,
+        show_metric_student_t_nlpd=True,
+    )
+    view.group_selector.set_active(2)
+    view.canvas.draw()
+    axis = view.metric_density_axis if energy_enabled else view.metric_axes[1]
+    assert view.metric_density_axis.get_visible() == energy_enabled
+    assert axis.get_legend_handles_labels()[1] == ["NLPD (Student-t, ν=5)"]
 
 
 def test_imm_metrics_panel_tracks_time_and_reuses_cached_scores(
@@ -2598,6 +2689,7 @@ def imm_interaction_app(monkeypatch):
     app.controls, app.placeholder = Mock(), Mock()
     app.settings_visible_var = _Value(True)
     app.coordinate_display_mode_var = _Value("m")
+    app.metric_y_scale_var = _Value("linear")
     plot = app.plot_view = _headless_imm_panels(None)
     plot._playing = plot._suspended = False
     plot._on_playback_change = app._update_menu_state
@@ -2655,9 +2747,11 @@ def test_imm_start_wires_resize_scroll_and_playback_notifications(monkeypatch):
         for args, kwargs in root.bind.call_args_list
     )
     _assert_imm_menu_state(app, locked=False, active=False)
+    app.set_metric_y_scale("symlog")
     root.update_idletasks.side_effect = lambda: _assert_imm_menu_state(app, locked=True)
     app.start_analysis()
     assert plot_factory.call_args.kwargs["on_playback_change"] == app._update_menu_state
+    assert plot_factory.call_args.kwargs["metric_y_scale"] == "symlog"
     _assert_imm_menu_state(app, locked=False)
     controls.set_analysis_active.assert_called_with(True)
 
@@ -3231,6 +3325,7 @@ def playback_menu_app(monkeypatch):
     app.root = Mock()
     app.language, app.language_var = "en", _Value("en")
     app.settings_visible_var = _Value(True)
+    app.metric_y_scale_var = _Value("linear")
     app.controls = Mock(variables={"data": {"coordinate_display_mode": _Value("m")}})
     app.worker = Mock()
     app.status = _Value("Ready.")
@@ -3249,6 +3344,24 @@ def playback_menu_app(monkeypatch):
     monkeypatch.setattr("bayesian_predictor.gui.messagebox.showerror", Mock())
     view.create_menu_bar(app)
     return app
+
+
+@pytest.mark.parametrize("app_fixture", ["playback_menu_app", "imm_interaction_app"])
+def test_predictor_view_menus_select_linear_or_symlog(request, app_fixture):
+    from unittest.mock import Mock
+
+    app = request.getfixturevalue(app_fixture)
+    app.plot_view = Mock()
+    menu = app._menu_bar.entry("View")["menu"].entry("Metric Y axis")["menu"]
+    assert app.metric_y_scale_var.get() == "linear"
+    for scale in ("symlog", "linear"):
+        menu.entry(scale)["command"]()
+        assert app.metric_y_scale_var.get() == scale
+        app.plot_view.set_metric_y_scale.assert_called_with(scale)
+    with pytest.raises(ValueError, match="linear.*symlog"):
+        app.set_metric_y_scale("log")
+    assert app.metric_y_scale_var.get() == "linear"
+    app.plot_view.pause_playback.assert_not_called()
 
 
 def _attach_menu_test_navigator(app, *, maximum=2):
@@ -3413,6 +3526,7 @@ def test_menu_routes_settings_and_uses_graceful_close(monkeypatch):
     app.settings_visible = True
     app.settings_visible_var = _Value(True)
     app.status = _Value("")
+    app.metric_y_scale_var = _Value("linear")
     app.language = "en"
     app.language_var = _Value("en")
     app._closing = False
@@ -3487,6 +3601,7 @@ def test_menu_routes_settings_and_uses_graceful_close(monkeypatch):
     assert [entry["label"] for entry in view_menu.entries] == [
         "Show settings",
         "Coordinate display",
+        "Metric Y axis",
         "Plot display…",
     ]
     coordinate_menu = view_menu.entry("Coordinate display")["menu"]

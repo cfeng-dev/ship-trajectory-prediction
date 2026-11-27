@@ -9,6 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 from tkinter import messagebox
 
+from bayestraj.validation.runtime_plotting import validate_metric_y_scale
+
 from . import view
 from .controls import IMMControls
 from .dialogs import IMMHelpWindow, PlaybackSettingsDialog
@@ -38,6 +40,7 @@ class IMMPredictorApp:
         self.settings_visible = True
         self.settings_visible_var = tk.BooleanVar(root, value=True)
         self.coordinate_display_mode_var = tk.StringVar(root, value="m")
+        self.metric_y_scale_var = tk.StringVar(root, value="linear")
         self._settings_dialog: PlaybackSettingsDialog | None = None
         self._plot_settings_dialog: PlaybackSettingsDialog | None = None
         self._help_window: IMMHelpWindow | None = None
@@ -212,6 +215,7 @@ class IMMPredictorApp:
                 type(error), error, error.__traceback__
             ),
             on_playback_change=self._update_menu_state,
+            metric_y_scale=self.metric_y_scale_var.get(),
         )
         self.plot_view.set_coordinate_display_mode(
             self.coordinate_display_mode_var.get()
@@ -288,6 +292,13 @@ class IMMPredictorApp:
             self.plot_view.set_coordinate_display_mode(mode)
             if self.plot_view.current_state is not None:
                 self._show_stage(self.plot_view.current_state)
+
+    def set_metric_y_scale(self, scale: str) -> None:
+        """Change metric presentation without restarting the IMM session."""
+        scale = validate_metric_y_scale(scale)
+        self.metric_y_scale_var.set(scale)
+        if self.plot_view is not None:
+            self.plot_view.set_metric_y_scale(scale)
 
     def handle_key(self, event):
         """Route Predictor-style playback shortcuts outside editable controls."""

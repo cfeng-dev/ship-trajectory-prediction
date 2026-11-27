@@ -76,6 +76,7 @@ class IMMPlayerConfig:
     show_metric_fde: bool = True
     show_metric_energy_score: bool = True
     show_metric_nlpd: bool = True
+    show_metric_student_t_nlpd: bool = True
     follow_metric_time: bool = True
     metric_window_width: float = metric_plotting.DEFAULT_METRIC_WINDOW_WIDTH
     show_legend: bool = True
@@ -197,7 +198,7 @@ class IMMStateEstimate:
 
 @dataclass(frozen=True, slots=True)
 class IMMForecastMetrics:
-    """Mean point errors and Gaussian distribution scores for the IMM forecast."""
+    """Mean point errors and distribution scores for the IMM forecast."""
 
     ade_m: float | None
     fde_m: float | None
@@ -207,6 +208,7 @@ class IMMForecastMetrics:
     joint_coverage_50_count: int
     joint_coverage_90_count: int
     joint_coverage_total: int
+    student_t_negative_log_predictive_density: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -646,7 +648,7 @@ def _state_estimate(stage: IMMPlayerStage) -> IMMStateEstimate | None:
 def _forecast_metrics(
     stage: IMMPlayerStage, reference, *, coverage_stages
 ) -> IMMForecastMetrics:
-    """Score cached mean positions and their Gaussian distribution."""
+    """Score cached forecast moments with Gaussian and Student-t densities."""
     if reference is None or stage.forecast is None:
         return IMMForecastMetrics(None, None, None, None, None, 0, 0, 0)
     forecast = stage.forecast
@@ -676,6 +678,14 @@ def _forecast_metrics(
         joint_coverage_50_count=covered_50_count,
         joint_coverage_90_count=covered_90_count,
         joint_coverage_total=total_count,
+        student_t_negative_log_predictive_density=float(
+            np.mean(
+                validation_metrics.student_t_nlpd_from_gaussian(
+                    scores["negative_log_predictive_density"],
+                    scores["squared_mahalanobis_distance"],
+                )
+            )
+        ),
     )
 
 

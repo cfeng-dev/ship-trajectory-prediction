@@ -101,6 +101,15 @@ def create_menu_bar(app) -> None:
             command=lambda mode=mode: app.set_coordinate_display_mode(mode),
         )
     view_menu.add_cascade(label="Coordinate display", menu=coordinate_menu)
+    metric_scale_menu = tk.Menu(view_menu, tearoff=False)
+    for scale in ("linear", "symlog"):
+        metric_scale_menu.add_radiobutton(
+            label=scale,
+            value=scale,
+            variable=app.metric_y_scale_var,
+            command=lambda mode=scale: app.set_metric_y_scale(mode),
+        )
+    view_menu.add_cascade(label="Metric Y axis", menu=metric_scale_menu)
     view_menu.add_command(label="Plot display…", command=app.show_plot_settings)
     menu_bar.add_cascade(label="View", menu=view_menu)
 

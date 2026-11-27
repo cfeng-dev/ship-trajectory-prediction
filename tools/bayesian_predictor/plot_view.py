@@ -32,6 +32,7 @@ class PosteriorPlotView(tk.Frame):
         settings_visible=True,
         on_settings_visibility_change=None,
         on_playback_change=None,
+        metric_y_scale="linear",
     ):
         super().__init__(parent, bg=PLOT_BACKGROUND)
         self._destroyed = False
@@ -83,6 +84,7 @@ class PosteriorPlotView(tk.Frame):
             "button_press_event", lambda _: self.canvas.get_tk_widget().focus_set()
         )
         self.navigator.set_language(widget_language(self))
+        self.navigator.set_metric_y_scale(metric_y_scale)
         self.canvas.callbacks.exception_handler = self._handle_plot_error
         for widget in (
             self.navigator.playback_button,
@@ -104,6 +106,10 @@ class PosteriorPlotView(tk.Frame):
     def set_coordinate_display_mode(self, coordinate_display_mode):
         """Redraw the current dashboard in another unit without replacing analysis."""
         self.navigator.set_coordinate_display_mode(coordinate_display_mode)
+
+    def set_metric_y_scale(self, scale):
+        """Apply the View menu's scale to the cached metric histories."""
+        self.navigator.set_metric_y_scale(scale)
 
     def set_language(self, language):
         """Translate the current artists without requesting another model update."""

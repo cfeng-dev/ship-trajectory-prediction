@@ -5,6 +5,8 @@ import sys
 import tkinter as tk
 from tkinter import messagebox
 
+from bayestraj.validation.runtime_plotting import validate_metric_y_scale
+
 from . import view
 from .controls import SettingsPanel
 from .dialogs import PlotDisplayWindow, SettingsDialog
@@ -52,6 +54,7 @@ class BayesianPredictor:
         self._plot_display_window = None
         self._help_window = None
         self.settings_visible_var = tk.BooleanVar(root, value=True)
+        self.metric_y_scale_var = tk.StringVar(root, value="linear")
         view.configure_window(root)
         self.controls = SettingsPanel(root, self.start_analysis, self.cancel_analysis)
         self.controls.variables["data"]["coordinate_display_mode"].trace_add(
@@ -244,6 +247,13 @@ class BayesianPredictor:
         self.controls.variables["data"]["coordinate_display_mode"].set(
             coordinate_display_mode
         )
+
+    def set_metric_y_scale(self, scale):
+        """Select a metric scale without changing the running analysis."""
+        scale = validate_metric_y_scale(scale)
+        self.metric_y_scale_var.set(scale)
+        if self.plot_view is not None:
+            self.plot_view.set_metric_y_scale(scale)
 
     def _update_display_options(self, *_):
         """Apply plot-only checkboxes without starting another analysis."""
@@ -484,6 +494,7 @@ class BayesianPredictor:
                 settings_visible=self.settings_visible,
                 on_settings_visibility_change=self.set_settings_visible,
                 on_playback_change=self._update_menu_state,
+                metric_y_scale=self.metric_y_scale_var.get(),
             )
             self.plot_view.pack(fill="both", expand=True)
         elif event.kind == "computing":

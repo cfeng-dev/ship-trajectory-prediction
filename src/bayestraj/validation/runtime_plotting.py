@@ -19,7 +19,11 @@ DEFAULT_METRIC_WINDOW_WIDTH = 60.0
 
 METRIC_DISPLAY_GROUPS = {
     "Point prediction": ("show_metric_ade", "show_metric_rmse", "show_metric_fde"),
-    "Probabilistic prediction": ("show_metric_energy_score", "show_metric_nlpd"),
+    "Probabilistic prediction": (
+        "show_metric_energy_score",
+        "show_metric_nlpd",
+        "show_metric_student_t_nlpd",
+    ),
 }
 
 
@@ -32,9 +36,20 @@ METRIC_CURVES = {
     "show_metric_ade": ("ade_m", "ADE", "#0072b2"),
     "show_metric_rmse": ("rmse_m", "RMSE", "#009e73"),
     "show_metric_fde": ("fde_m", "FDE", "#d55e00"),
-    "show_metric_energy_score": ("energy_score_m", "Energy Score", "#0072b2"),
-    "show_metric_nlpd": ("negative_log_predictive_density", "NLPD", "#d55e00"),
+    "show_metric_energy_score": ("energy_score_m", "Energy Score", "#cc79a7"),
+    "show_metric_nlpd": (
+        "negative_log_predictive_density",
+        "NLPD (Gaussian)",
+        "#e69f00",
+    ),
+    "show_metric_student_t_nlpd": (
+        "student_t_negative_log_predictive_density",
+        f"NLPD (Student-t, ν={metrics.STUDENT_T_DEGREES_OF_FREEDOM})",
+        "#56b4e9",
+    ),
 }
+
+NLPD_DISPLAY_FIELDS = ("show_metric_nlpd", "show_metric_student_t_nlpd")
 
 
 def _metric_empty_message(axis, message):
@@ -47,6 +62,28 @@ def _metric_empty_message(axis, message):
         va="center",
         fontsize=10,
     )
+
+
+def validate_metric_y_scale(scale):
+    """Accept the same metric scales in the Predictor menus and plots."""
+    if scale not in ("linear", "symlog"):
+        raise ValueError("metric_y_scale must be 'linear' or 'symlog'.")
+    return scale
+
+
+def _set_metric_axis_scale(axis, histories, fields, scale):
+    if scale == "linear":
+        axis.set_yscale("linear")
+        return
+    values = (
+        np.concatenate([histories[field] for field in fields])
+        if fields
+        else np.empty(0)
+    )
+    magnitudes = np.abs(values)
+    positive = magnitudes[np.isfinite(magnitudes) & (magnitudes > 0)]
+    threshold = float(np.percentile(positive, 10)) if positive.size else 1.0
+    axis.set_yscale("symlog", linthresh=threshold)
 
 
 def draw_forecast_metric_history(
@@ -62,8 +99,10 @@ def draw_forecast_metric_history(
     show_legend,
     follow_time,
     window_width,
+    metric_y_scale="linear",
 ):
     """Draw cached forecast scores with the same controls in both Predictors."""
+    validate_metric_y_scale(metric_y_scale)
     point_axis, probability_axis = axes
     for axis in (*axes, density_axis):
         axis.clear()
@@ -79,13 +118,20 @@ def draw_forecast_metric_history(
         right = left + 1
     visible = (origins >= left) & (origins <= right)
     options = display_options
-    dual_scale = options["show_metric_energy_score"] and options["show_metric_nlpd"]
+    nlpd_fields = [field for field in NLPD_DISPLAY_FIELDS if options[field]]
+    dual_scale = options["show_metric_energy_score"] and bool(nlpd_fields)
     density_axis.set_visible(dual_scale)
     for axis, title in (
         (point_axis, "Point prediction"),
         (probability_axis, "Probabilistic prediction"),
     ):
         fields = [field for field in METRIC_DISPLAY_GROUPS[title] if options[field]]
+        primary_fields = [
+            field for field in fields if not (dual_scale and field in nlpd_fields)
+        ]
+        _set_metric_axis_scale(axis, histories, primary_fields, metric_y_scale)
+        if axis is probability_axis and dual_scale:
+            _set_metric_axis_scale(density_axis, histories, nlpd_fields, metric_y_scale)
         axis.set_title(title, fontsize=12)
         axis.set_xlabel(time_label, fontsize=10)
         axis.set_xlim(left, right)
@@ -104,9 +150,7 @@ def draw_forecast_metric_history(
         for metric_field in fields:
             _attribute, label, color = METRIC_CURVES[metric_field]
             target = (
-                density_axis
-                if dual_scale and metric_field == "show_metric_nlpd"
-                else axis
+                density_axis if dual_scale and metric_field in nlpd_fields else axis
             )
             handles.extend(
                 target.plot(
@@ -115,11 +159,8 @@ def draw_forecast_metric_history(
                     label=label,
                     color=color,
                     linewidth=1.3,
-                    marker=".",
-                    markersize=3,
-                    linestyle="--"
-                    if dual_scale and metric_field == "show_metric_nlpd"
-                    else "-",
+                    marker="None",
+                    linestyle="-",
                 )
             )
         if title == "Point prediction":
@@ -147,7 +188,10 @@ def draw_forecast_metric_history(
             _metric_empty_message(axis, message)
         if show_legend:
             axis.legend(
-                handles=handles, fontsize=8, loc="upper right", ncols=len(handles)
+                handles=handles,
+                fontsize=8,
+                loc="upper right",
+                ncols=len(handles) if axis is point_axis else 1,
             )
     return {axis: axis.get_ylim() for axis in (*axes, density_axis)}
 
@@ -174,8 +218,13 @@ def reserve_metric_legend_space(
             previous = display_limits.get(data_axis)
             if previous is not None and not np.allclose(data_axis.get_ylim(), previous):
                 continue  # Preserve the user's manual zoom or pan.
-            lower, upper = value_limits[data_axis]
-            data_axis.set_ylim(lower, lower + (upper - lower) / data_fraction)
+            transform = data_axis.yaxis.get_transform()
+            lower, upper = transform.transform(value_limits[data_axis])
+            data_axis.set_ylim(
+                transform.inverted().transform(
+                    [lower, lower + (upper - lower) / data_fraction]
+                )
+            )
             display_limits[data_axis] = data_axis.get_ylim()
 
 

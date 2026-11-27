@@ -22,6 +22,8 @@ class ViewerOptions:
     bottom_metric: str = "mean_negative_log_predictive_density"
     follow_metric_time: bool = False
     metric_window_width: float = 60.0
+    metric_y_scale: str = "linear"
+    coordinate_display_mode: str = "m"
     follow_ship: bool = True
     ship_view_span: float = 100.0
     show_trajectory_legend: bool = True
@@ -40,6 +42,10 @@ class ViewerOptions:
             raise ValueError("Select a supported metric for each diagram.")
         if self.language not in {"en", "de"}:
             raise ValueError("Select English or German.")
+        if self.metric_y_scale not in ("linear", "symlog"):
+            raise ValueError("metric_y_scale must be 'linear' or 'symlog'.")
+        if self.coordinate_display_mode not in ("m", "km"):
+            raise ValueError("coordinate_display_mode must be 'm' or 'km'.")
         for name in ("metric_window_width", "ship_view_span"):
             value = float(getattr(self, name))
             if not isfinite(value) or value <= 0:

@@ -206,12 +206,80 @@ def test_student_t_is_only_offered_for_complete_paired_scores(tmp_path, bad_scor
         table.drop(columns="student_t_negative_log_predictive_density", inplace=True)
     else:
         table.loc[0, "student_t_negative_log_predictive_density"] = bad_score
+        table["squared_mahalanobis_distance"] = 0.0
     table.to_csv(path, index=False)
     data = _module().load_evaluation_directory(directory)
     assert (
         "mean_student_t_negative_log_predictive_density" not in data.available_metrics
     )
     assert "mean_negative_log_predictive_density" in data.available_metrics
+
+
+def test_legacy_vi_student_t_nlpd_is_recovered_without_changing_csvs(tmp_path):
+    from scipy.stats import multivariate_normal, multivariate_t
+
+    directory = _write_csvs(tmp_path)
+    table = pd.read_csv(directory / "smc.csv")
+    table["inference_method"] = "vi"
+    table["configured_observation_count"] = 7
+    table.drop(columns="student_t_negative_log_predictive_density", inplace=True)
+    covariance = np.array([[4.0, 1.3], [1.3, 9.0]])
+    errors = (
+        table[["x_actual", "y_actual"]].to_numpy()
+        - table[["x_mean", "y_mean"]].to_numpy()
+    )
+    table["gaussian_negative_log_predictive_density"] = -multivariate_normal.logpdf(
+        errors, cov=covariance
+    )
+    table["squared_mahalanobis_distance"] = np.einsum(
+        "ni,ij,nj->n", errors, np.linalg.inv(covariance), errors
+    )
+    table.to_csv(directory / "vi.csv", index=False)
+    original_files = {path: path.read_bytes() for path in directory.glob("*.csv")}
+    data = _module().load_evaluation_directory(directory)
+    metric = "mean_student_t_negative_log_predictive_density"
+    assert metric in data.available_metrics
+    expected = -multivariate_t.logpdf(errors, shape=covariance * 3 / 5, df=5)
+    np.testing.assert_allclose(
+        data.models["Bayesian CTRV (VI, T=7)"].metrics[metric],
+        [np.mean(expected[:2]), np.mean(expected[2:])],
+    )
+    np.testing.assert_allclose(
+        data.models["Bayesian CTRV (SMC)"].metrics[metric], [1, 3]
+    )
+    plotting = importlib.import_module("evaluation_viewer.plot_view")
+    options = importlib.import_module("evaluation_viewer.settings").ViewerOptions(
+        top_metric=metric
+    )
+    plot = plotting.EvaluationPlot()
+    try:
+        plot.draw(data, 1, options, tuple(data.models))
+        plot.figure.canvas.draw()
+        assert plot.metric_axes[0].get_ylabel() == "NLPD (Student-t, ν=5)"
+        lines = {line.get_label(): line for line in plot.metric_axes[0].lines}
+        for label, model in data.models.items():
+            np.testing.assert_allclose(lines[label].get_ydata(), model.metrics[metric])
+    finally:
+        plt.close(plot.figure)
+    assert all(
+        path.read_bytes() == original for path, original in original_files.items()
+    )
+
+
+@pytest.mark.parametrize("bad_distance", [np.nan, np.inf, -1, "invalid"])
+def test_legacy_student_t_is_not_derived_without_valid_distances(
+    tmp_path, bad_distance
+):
+    directory = _write_csvs(tmp_path)
+    path = directory / "imm.csv"
+    table = pd.read_csv(path)
+    table.drop(columns="student_t_negative_log_predictive_density", inplace=True)
+    table["squared_mahalanobis_distance"] = bad_distance
+    table.to_csv(path, index=False)
+    data = _module().load_evaluation_directory(directory)
+    assert (
+        "mean_student_t_negative_log_predictive_density" not in data.available_metrics
+    )
 
 
 def test_conflicting_reference_positions_at_the_same_target_time_are_rejected(tmp_path):
@@ -432,6 +500,220 @@ def test_metric_and_trajectory_models_are_independent(
         assert plot.trajectory_axis.get_legend() is None
     finally:
         plt.close(plot.figure)
+
+
+@pytest.mark.parametrize("single_metric_layout", [False, True])
+@pytest.mark.parametrize(
+    "top_metric",
+    [
+        "mean_negative_log_predictive_density",
+        "mean_student_t_negative_log_predictive_density",
+        "fit_runtime_seconds",
+    ],
+)
+def test_metric_symlog_preserves_signed_scores_runtime_and_legend_spacing(
+    tmp_path, single_metric_layout, top_metric
+):
+    data = _module().load_evaluation_directory(_write_csvs(tmp_path))
+    models = {}
+    for label, model in data.models.items():
+        scores = np.array([-2.0, 0.0] if label == "IMM" else [5.0, 3800.0])
+        models[label] = replace(
+            model,
+            metrics={
+                **model.metrics,
+                "mean_negative_log_predictive_density": scores,
+                "mean_student_t_negative_log_predictive_density": scores,
+                "fit_runtime_seconds": np.array([0.002, 10000.0]),
+            },
+        )
+    data = replace(data, models=models)
+    plotting = importlib.import_module("evaluation_viewer.plot_view")
+    settings = importlib.import_module("evaluation_viewer.settings")
+    options = settings.ViewerOptions(
+        single_metric_layout=single_metric_layout,
+        top_metric=top_metric,
+        bottom_metric="fit_runtime_seconds",
+        metric_y_scale="symlog",
+    )
+    plot = plotting.EvaluationPlot()
+    try:
+        plot.draw(data, 1, options, tuple(data.models))
+        plot.figure.canvas.draw()
+        viewport = [plot.trajectory_axis.get_xlim(), plot.trajectory_axis.get_ylim()]
+        renderer = plot.figure.canvas.get_renderer()
+        for axis, metric in zip(
+            plot.metric_axes, (options.top_metric, options.bottom_metric), strict=True
+        ):
+            if not axis.get_visible():
+                continue
+            assert axis.get_yscale() == "symlog"
+            lines = {line.get_label(): line for line in axis.lines}
+            values = np.concatenate(
+                [model.metrics[metric] for model in models.values()]
+            )
+            lower, upper = axis.get_ylim()
+            assert lower <= values.min() and upper >= values.max()
+            legend_bottom = axis.get_legend().get_window_extent(renderer).y0
+            for label, model in models.items():
+                line = lines[label]
+                np.testing.assert_array_equal(line.get_ydata(), model.metrics[metric])
+                pixels = axis.transData.transform(line.get_xydata())
+                assert pixels[:, 1].max() < legend_bottom - 5
+            small = 0.002 if metric == "fit_runtime_seconds" else 5.0
+            pixels = axis.transData.transform([[0, 0], [0, small]])[:, 1]
+            assert pixels[1] - pixels[0] > 10
+        assert plot.trajectory_axis.get_yscale() == "linear"
+        plot.draw(
+            data, 1, replace(options, metric_y_scale="linear"), tuple(data.models)
+        )
+        plot.figure.canvas.draw()
+        assert all(
+            axis.get_yscale() == "linear"
+            for axis in plot.metric_axes
+            if axis.get_visible()
+        )
+        np.testing.assert_allclose(plot.trajectory_axis.get_ylim(), viewport[1])
+        np.testing.assert_allclose(
+            np.mean(plot.trajectory_axis.get_xlim()), np.mean(viewport[0])
+        )
+    finally:
+        plt.close(plot.figure)
+
+
+def test_symlog_handles_all_zero_scores(tmp_path):
+    data = _module().load_evaluation_directory(_write_csvs(tmp_path))
+    for model in data.models.values():
+        model.metrics["ade_m"][:] = 0
+    plotting = importlib.import_module("evaluation_viewer.plot_view")
+    options = importlib.import_module("evaluation_viewer.settings").ViewerOptions(
+        metric_y_scale="symlog"
+    )
+    plot = plotting.EvaluationPlot()
+    try:
+        plot.draw(data, 0, options, tuple(data.models))
+        plot.figure.canvas.draw()
+        assert plot.metric_axes[0].get_yscale() == "symlog"
+        lower, upper = plot.metric_axes[0].get_ylim()
+        assert np.isfinite([lower, upper]).all() and lower <= 0 < upper
+    finally:
+        plt.close(plot.figure)
+
+
+@pytest.mark.parametrize("scale", ["log", "", None])
+def test_metric_y_scale_defaults_to_linear_and_rejects_unsupported_scales(scale):
+    options = importlib.import_module("evaluation_viewer.settings").ViewerOptions
+    assert options().metric_y_scale == "linear"
+    with pytest.raises(ValueError, match="linear.*symlog"):
+        options(metric_y_scale=scale)
+
+
+@pytest.mark.parametrize("single_metric_layout", [False, True])
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_coordinate_display_scales_all_trajectory_layers_but_keeps_metric_units(
+    tmp_path, single_metric_layout, language
+):
+    data = _module().load_evaluation_directory(
+        _write_csvs(tmp_path / "forecasts"),
+        observations_csv=_write_observations(tmp_path / "observations.csv"),
+    )
+    plotting = importlib.import_module("evaluation_viewer.plot_view")
+    options = importlib.import_module("evaluation_viewer.settings").ViewerOptions(
+        single_metric_layout=single_metric_layout,
+        language=language,
+        metric_y_scale="symlog",
+        show_reference_forecast_segment=True,
+        show_reference_points=True,
+    )
+    plot = plotting.EvaluationPlot()
+    try:
+        plot.draw(data, 1, options, tuple(data.models))
+        plot.figure.canvas.draw()
+        positions = {
+            line.get_label(): line.get_xydata().copy()
+            for line in plot.trajectory_axis.lines
+        }
+        metric_lines = [
+            {line.get_label(): line.get_xydata().copy() for line in axis.lines}
+            for axis in plot.metric_axes
+        ]
+        y_limits = plot.trajectory_axis.get_ylim()
+        center_x = np.mean(plot.trajectory_axis.get_xlim())
+        plot.draw(
+            data, 1, replace(options, coordinate_display_mode="km"), tuple(data.models)
+        )
+        plot.figure.canvas.draw()
+        for line in plot.trajectory_axis.lines:
+            np.testing.assert_allclose(
+                line.get_xydata(), positions[line.get_label()] / 1000
+            )
+        assert plot.trajectory_axis.get_xlabel() == (
+            "Ostkoordinate x [km]" if language == "de" else "Easting x [km]"
+        )
+        assert plot.trajectory_axis.get_ylabel() == (
+            "Nordkoordinate y [km]" if language == "de" else "Northing y [km]"
+        )
+        np.testing.assert_allclose(
+            np.array(plot.trajectory_axis.get_ylim()) * 1000, y_limits
+        )
+        assert np.mean(plot.trajectory_axis.get_xlim()) * 1000 == pytest.approx(
+            center_x
+        )
+        for axis, original_lines in zip(plot.metric_axes, metric_lines, strict=True):
+            if not axis.get_visible():
+                continue
+            assert axis.get_yscale() == "symlog"
+            assert "[km]" not in axis.get_ylabel()
+            for line in axis.lines:
+                np.testing.assert_array_equal(
+                    line.get_xydata(), original_lines[line.get_label()]
+                )
+        plot.draw(data, 1, options, tuple(data.models))
+        plot.figure.canvas.draw()
+        for line in plot.trajectory_axis.lines:
+            np.testing.assert_allclose(line.get_xydata(), positions[line.get_label()])
+    finally:
+        plt.close(plot.figure)
+
+
+@pytest.mark.parametrize("single_metric_layout", [False, True])
+def test_coordinate_display_preserves_manual_zoom_without_follow_ship(
+    tmp_path, single_metric_layout
+):
+    data = _module().load_evaluation_directory(_write_csvs(tmp_path))
+    plotting = importlib.import_module("evaluation_viewer.plot_view")
+    options = importlib.import_module("evaluation_viewer.settings").ViewerOptions(
+        single_metric_layout=single_metric_layout, follow_ship=False
+    )
+    plot = plotting.EvaluationPlot()
+    try:
+        plot.draw(data, 0, options, tuple(data.models))
+        plot.figure.canvas.draw()
+        plot.trajectory_axis.set_xlim(5, 25)
+        plot.trajectory_axis.set_ylim(-6, 14)
+        plot.figure.canvas.draw()
+        y_limits = plot.trajectory_axis.get_ylim()
+        center_x = np.mean(plot.trajectory_axis.get_xlim())
+        kilometers = replace(options, coordinate_display_mode="km")
+        for index in (0, 1):
+            plot.draw(data, index, kilometers, tuple(data.models))
+            plot.figure.canvas.draw()
+            np.testing.assert_allclose(
+                np.array(plot.trajectory_axis.get_ylim()) * 1000, y_limits
+            )
+            assert np.mean(plot.trajectory_axis.get_xlim()) * 1000 == pytest.approx(
+                center_x
+            )
+    finally:
+        plt.close(plot.figure)
+
+
+@pytest.mark.parametrize("mode", ["gps", "", None])
+def test_coordinate_display_defaults_to_meters_and_rejects_unsupported_modes(mode):
+    options = importlib.import_module("evaluation_viewer.settings").ViewerOptions
+    assert options().coordinate_display_mode == "m"
+    with pytest.raises(ValueError, match="m.*km"):
+        options(coordinate_display_mode=mode)
 
 
 def test_single_metric_layout_places_metric_above_trajectory_and_restores_view(
@@ -1809,7 +2091,9 @@ def test_language_menu_callbacks_retain_menus_variables_and_sidebar_drafts(monke
     app.settings_visible = Variable(True)
     app.pause = lambda: None
     app.playback = None
-    app.navigation = SimpleNamespace(set_language=lambda language: None)
+    app.navigation = SimpleNamespace(
+        set_language=lambda language: None, set_follow_ship=lambda value: None
+    )
     app.plot = SimpleNamespace(clear=lambda language: None)
     app.canvas = SimpleNamespace(draw_idle=lambda: None)
 
@@ -1826,14 +2110,27 @@ def test_language_menu_callbacks_retain_menus_variables_and_sidebar_drafts(monke
     language_menu = menu.entry("Language")["menu"]
     language_variable = app.language_variable
     file_menu = menu.entry("File")["menu"]
+    view_menu = menu.entry("View")["menu"]
+    scale_menu = view_menu.entry("Metric Y axis")["menu"]
+    scale_variable = app.metric_scale_variable
+    assert scale_variable.get() == "linear"
+    scale_menu.invoke("symlog")
+    assert app.options.metric_y_scale == "symlog"
+    assert "Settings" not in [entry.get("label") for entry in menu.entries]
+    assert view_menu.entry("Playback…")["command"] == app.open_playback_settings
+    coordinate_menu = view_menu.entry("Coordinate display")["menu"]
+    coordinate_variable = app.coordinate_variable
+    assert coordinate_variable.get() == app.options.coordinate_display_mode == "m"
+    coordinate_menu.invoke("Local [km]")
+    assert app.options.coordinate_display_mode == "km"
     app._analysis_active = True
     app._sync_load_controls()
     app.model_variables["IMM"].set(False)
     app.trajectory_model_variables["IMM"].set(True)
     app.metric_variables["top_metric"].set("FDE")
     for selection, language, headings in (
-        ("Deutsch", "de", ["Datei", "Ansicht", "Einstellungen", "Sprache", "Hilfe"]),
-        ("English", "en", ["File", "View", "Settings", "Language", "Help"]),
+        ("Deutsch", "de", ["Datei", "Ansicht", "Sprache", "Hilfe"]),
+        ("English", "en", ["File", "View", "Language", "Help"]),
     ) * 3:
         language_menu.invoke(selection)
         while app.root.pending:
@@ -1845,6 +2142,19 @@ def test_language_menu_callbacks_retain_menus_variables_and_sidebar_drafts(monke
         assert app.language_variable is language_variable
         assert language_variable.get() == language
         assert app.options.language == language
+        assert (
+            view_menu.entry(app.tr("Playback…"))["command"]
+            == app.open_playback_settings
+        )
+        assert app.metric_scale_variable is scale_variable
+        assert scale_variable.get() == app.options.metric_y_scale == "symlog"
+        assert (
+            menu.entry(app.tr("View"))["menu"].entry(app.tr("Metric Y axis"))["menu"]
+            is scale_menu
+        )
+        assert app.coordinate_variable is coordinate_variable
+        assert coordinate_variable.get() == app.options.coordinate_display_mode == "km"
+        assert view_menu.entry(app.tr("Coordinate display"))["menu"] is coordinate_menu
         assert app.model_variables["IMM"].get() is False
         assert app.trajectory_model_variables["IMM"].get() is True
         assert app.metric_variables["top_metric"].get() == "FDE"
@@ -2167,6 +2477,64 @@ def test_applying_plot_display_options_keeps_playback_running(
     app.playback.close()
 
 
+@pytest.mark.parametrize(
+    "method,field,variable,active,inactive,invalid",
+    [
+        (
+            "_metric_scale_selected",
+            "metric_y_scale",
+            "metric_scale_variable",
+            "symlog",
+            "linear",
+            "log",
+        ),
+        (
+            "set_coordinate_display_mode",
+            "coordinate_display_mode",
+            "coordinate_variable",
+            "km",
+            "m",
+            "gps",
+        ),
+    ],
+)
+def test_view_display_choices_apply_without_pausing_and_restore_invalid_choices(
+    running_viewer_with_dialog_widgets,
+    monkeypatch,
+    method,
+    field,
+    variable,
+    active,
+    inactive,
+    invalid,
+):
+    from types import SimpleNamespace
+
+    app, _, gui = running_viewer_with_dialog_widgets
+    choices = []
+    setattr(app, variable, SimpleNamespace(set=choices.append))
+    select = getattr(app, method)
+    timers = tuple(app.root.pending)
+    assert select(active)
+    assert getattr(app.options, field) == active
+    assert app.playback.playing and app.playback.index == 1
+    assert tuple(app.root.pending) == timers
+    errors = []
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    assert not select(invalid)
+    assert getattr(app.options, field) == active
+    assert choices == [active, active] and errors
+    app._loading = True
+    assert not select(inactive)
+    assert getattr(app.options, field) == active
+    assert choices[-1] == active
+    app._loading = False
+    assert select(inactive)
+    assert getattr(app.options, field) == inactive
+    assert app.playback.playing and tuple(app.root.pending) == timers
+    app.playback.close()
+
+
 def test_playback_settings_apply_live_and_preserve_invalid_drafts(
     running_viewer_with_dialog_widgets, monkeypatch
 ):
@@ -2461,6 +2829,25 @@ def test_stored_results_preview_when_explicitly_requested(tmp_path):
             for label in data.models:
                 assert len(lines[label].get_xydata()) == data.prediction_counts[index]
             plot.figure.canvas.draw()
+        student_metric = "mean_student_t_negative_log_predictive_density"
+        if student_metric in data.available_metrics:
+            plot.draw(
+                data,
+                0,
+                replace(
+                    options,
+                    top_metric=student_metric,
+                    metric_y_scale="symlog",
+                    coordinate_display_mode="km",
+                ),
+                tuple(data.models),
+            )
+            plot.figure.canvas.draw()
+            lines = {line.get_label(): line for line in plot.metric_axes[0].lines}
+            for label, model in data.models.items():
+                np.testing.assert_allclose(
+                    lines[label].get_ydata(), model.metrics[student_metric]
+                )
         output = tmp_path / "evaluation_viewer_preview.png"
         plot.figure.savefig(output, dpi=130)
         assert output.stat().st_size > 1000

@@ -72,6 +72,7 @@ class EvaluationPlot:
         self._view_data = None
         self._view_config = None
         self._view_size = None
+        self._coordinate_scale = 1.0
         self._single_metric_layout = False
         self.clear()
 
@@ -108,6 +109,7 @@ class EvaluationPlot:
             raise ValueError("Select at least one model.")
         if trajectory_models is None:
             trajectory_models = selected_models
+        coordinate_scale = 0.001 if options.coordinate_display_mode == "km" else 1.0
         view_config = (
             options.single_metric_layout,
             options.ship_view_span,
@@ -116,10 +118,14 @@ class EvaluationPlot:
         figure_size = tuple(self.figure.get_size_inches())
         view_limits = None
         if self._view_data is data and self._view_config == view_config:
-            view_limits = (
-                self.trajectory_axis.get_xlim(),
-                self.trajectory_axis.get_ylim(),
+            view_limits = tuple(
+                np.asarray(limits) * (coordinate_scale / self._coordinate_scale)
+                for limits in (
+                    self.trajectory_axis.get_xlim(),
+                    self.trajectory_axis.get_ylim(),
+                )
             )
+        self._coordinate_scale = coordinate_scale
         self.clear(options.language)
         self._set_layout(options.single_metric_layout)
         self._view_data, self._view_config = data, view_config
@@ -134,7 +140,7 @@ class EvaluationPlot:
         current = data.elapsed[index]
         horizon = data.horizon_seconds[index][-1]
         axis = self.trajectory_axis
-        reference = data.reference_positions
+        reference = data.reference_positions * coordinate_scale
         if options.show_reference_trajectory:
             axis.plot(
                 *reference.T,
@@ -160,7 +166,7 @@ class EvaluationPlot:
         current_position = None
         if data.observations is not None:
             observed = data.observations.time_seconds <= origin + 1e-6
-            history = data.observations.positions[observed]
+            history = data.observations.positions[observed] * coordinate_scale
             if len(history):
                 if options.show_observed_trajectory:
                     axis.plot(
@@ -192,7 +198,7 @@ class EvaluationPlot:
                     )
         for label in trajectory_models:
             model = data.models[label]
-            forecast = model.forecasts[index]
+            forecast = model.forecasts[index] * coordinate_scale
             axis.plot(
                 *forecast.T,
                 color=model.color,
@@ -200,8 +206,12 @@ class EvaluationPlot:
                 linewidth=1.8,
                 label=self._model_label(label, language),
             )
-        axis.set_xlabel(text("Easting x [m]", language))
-        axis.set_ylabel(text("Northing y [m]", language))
+        axis.set_xlabel(
+            text(f"Easting x [{options.coordinate_display_mode}]", language)
+        )
+        axis.set_ylabel(
+            text(f"Northing y [{options.coordinate_display_mode}]", language)
+        )
         if view_limits is not None:
             axis.set_xlim(view_limits[0])
             axis.set_ylim(view_limits[1])
@@ -217,7 +227,10 @@ class EvaluationPlot:
                     (view_limits[1][1] - view_limits[1][0]) / 2,
                 )
                 if view_limits is not None
-                else (options.ship_view_span / 2, options.ship_view_span / 2)
+                else (
+                    options.ship_view_span * coordinate_scale / 2,
+                    options.ship_view_span * coordinate_scale / 2,
+                )
             )
             axis.set_xlim(center[0] - half_x, center[0] + half_x)
             axis.set_ylim(center[1] - half_y, center[1] + half_y)
@@ -276,8 +289,26 @@ class EvaluationPlot:
             axis.set_ylabel(name + unit)
             axis.set_xlabel(text("Forecast origin time [s]", language))
             if values:
+                minimum_span = 0.1
+                if options.metric_y_scale == "symlog":
+                    magnitudes = np.abs(
+                        np.concatenate(
+                            [
+                                data.models[label].metrics[metric]
+                                for label in selected_models
+                            ]
+                        )
+                    )
+                    positive = magnitudes[magnitudes > 0]
+                    threshold = (
+                        float(np.percentile(positive, 10)) if positive.size else 1.0
+                    )
+                    axis.set_yscale("symlog", linthresh=threshold)
+                    minimum_span = 0.1 * threshold
                 lower, upper = min(values), max(values)
-                span = max(upper - lower, abs(upper) * 0.1, 0.1)
+                transform = axis.yaxis.get_transform()
+                lower, upper = transform.transform([lower, upper])
+                span = max(upper - lower, abs(upper) * 0.1, minimum_span)
                 lower = (
                     lower - 0.06 * span
                     if "density" in metric
@@ -290,7 +321,9 @@ class EvaluationPlot:
                     else 0.04
                 )
                 axis.set_ylim(
-                    lower, lower + (upper - lower + 0.05 * span) / (1 - fraction)
+                    transform.inverted().transform(
+                        [lower, lower + (upper - lower + 0.05 * span) / (1 - fraction)]
+                    )
                 )
             if options.show_metric_legend:
                 axis.legend(

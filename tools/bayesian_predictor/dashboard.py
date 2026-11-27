@@ -457,6 +457,7 @@ class DashboardAnalysisMetrics:
     joint_coverage_90_count: int
     joint_coverage_total: int
     fit_runtime_seconds: float | None
+    student_t_negative_log_predictive_density: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -688,6 +689,7 @@ def analysis_metrics_at(
     forecast = None if update is None else update.forecast
     ade_m, fde_m, rmse_m, energy_score_m = None, None, None, None
     negative_log_predictive_density = None
+    student_t_negative_log_predictive_density = None
     if forecast is not None:
         actual_positions = _forecast_reference_positions(trajectory, update)
         if actual_positions.size and forecast.mean_positions is not None:
@@ -709,6 +711,14 @@ def analysis_metrics_at(
                 energy_score_m = float(np.mean(scores["energy_score_m"]))
                 negative_log_predictive_density = float(
                     np.mean(scores["negative_log_predictive_density"])
+                )
+                student_t_negative_log_predictive_density = float(
+                    np.mean(
+                        validation_metrics.student_t_nlpd_from_gaussian(
+                            scores["negative_log_predictive_density"],
+                            scores["squared_mahalanobis_distance"],
+                        )
+                    )
                 )
 
     covered_50_count, covered_90_count, total_count = 0, 0, 0
@@ -747,6 +757,7 @@ def analysis_metrics_at(
         joint_coverage_90_count=covered_90_count,
         joint_coverage_total=total_count,
         fit_runtime_seconds=(None if update is None else update.fit_runtime_seconds),
+        student_t_negative_log_predictive_density=student_t_negative_log_predictive_density,
     )
 
 
@@ -1047,6 +1058,7 @@ class PosteriorDashboardNavigator:
         )
         self.metric_density_axis = self.metric_axes[1].twinx()
         self.metric_display_options = dict.fromkeys(METRIC_DISPLAY_FIELDS, True)
+        self.metric_y_scale = "linear"
         self._set_metric_display_options(metric_display_options)
         if not isinstance(follow_metric_time, (bool, np.bool_)):
             raise ValueError("follow_metric_time must be a boolean.")
@@ -1587,6 +1599,7 @@ class PosteriorDashboardNavigator:
             show_legend=self.show_legend,
             follow_time=self.follow_metric_time,
             window_width=self.metric_window_width,
+            metric_y_scale=self.metric_y_scale,
         )
         self._layout.show_metric_density_axis = self.metric_density_axis.get_visible()
         self._layout.metric_display_limits.clear()
@@ -2017,6 +2030,17 @@ class PosteriorDashboardNavigator:
                 self._follow_ship_view_needs_focus = True
         self.metric_window_width = window_width
         self._draw()
+
+    def set_metric_y_scale(self, scale) -> None:
+        """Rescale cached metric curves without advancing or pausing playback."""
+        scale = metric_plotting.validate_metric_y_scale(scale)
+        if scale == self.metric_y_scale:
+            return
+        self.metric_y_scale = scale
+        if self.parameter_group == "metrics":
+            self._draw_metrics()
+            localize_figure(self.figure, self.language)
+            self.figure.canvas.draw_idle()
 
     def set_coordinate_display_mode(self, coordinate_display_mode) -> None:
         """Redraw cached spatial results in a new unit without another inference run."""

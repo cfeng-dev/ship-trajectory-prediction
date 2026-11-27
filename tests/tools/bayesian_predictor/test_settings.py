@@ -20,6 +20,7 @@ def test_metric_display_preferences_do_not_change_analysis_settings(tmp_path):
         "show_metric_fde",
         "show_metric_energy_score",
         "show_metric_nlpd",
+        "show_metric_student_t_nlpd",
     )
     values["data"].update({field: field == "show_metric_ade" for field in fields})
     values["data"].update(
@@ -1092,6 +1093,7 @@ def test_plot_options_dialog_validates_display_switches_independently(
         "show_metric_fde": False,
         "show_metric_energy_score": True,
         "show_metric_nlpd": False,
+        "show_metric_student_t_nlpd": True,
         "prediction_region_style": display_style,
         "follow_ship_view_span_m": 600.0,
         "follow_metric_time": False,

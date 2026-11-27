@@ -20,6 +20,7 @@ from .dashboard import (
     DEFAULT_METRIC_WINDOW_WIDTH,
     DEFAULT_PREDICTION_COUNT,
     DEFAULT_PREDICTION_SAMPLE_COUNT,
+    METRIC_CURVES,
     METRIC_DISPLAY_FIELDS,
     PosteriorDashboardConfig,
     normalize_coordinate_display_mode,
@@ -116,11 +117,7 @@ LABELS = {
     "follow_ship_view_span_m": "Follow-ship view span [m]",
     "follow_metric_time": "Follow metric time",
     "metric_window_width": "Window width [s / observations]",
-    "show_metric_ade": "ADE",
-    "show_metric_rmse": "RMSE",
-    "show_metric_fde": "FDE",
-    "show_metric_energy_score": "Energy Score",
-    "show_metric_nlpd": "NLPD",
+    **{field: label for field, (_, label, _) in METRIC_CURVES.items()},
     "speed_prior_upper_mps": "Speed: upper threshold [m/s]",
     "speed_prior_tail_probability": "Speed: tail probability",
     "turn_rate_prior_abs_rate_deg_s": "Turn rate: threshold [°/s]",
@@ -182,6 +179,7 @@ class ExplorerSettings:
     show_metric_fde: bool = True
     show_metric_energy_score: bool = True
     show_metric_nlpd: bool = True
+    show_metric_student_t_nlpd: bool = True
     follow_metric_time: bool = True
     metric_window_width: float = DEFAULT_METRIC_WINDOW_WIDTH
 

@@ -281,6 +281,17 @@ def create_menu_bar(gui):
             command=lambda mode=value: gui.set_coordinate_display_mode(mode),
         )
     add(view_menu, "cascade", "Coordinate display", menu=coordinate_menu)
+    metric_scale_menu = tk.Menu(view_menu, tearoff=0)
+    for scale in ("linear", "symlog"):
+        add(
+            metric_scale_menu,
+            "radiobutton",
+            scale,
+            value=scale,
+            variable=gui.metric_y_scale_var,
+            command=lambda mode=scale: gui.set_metric_y_scale(mode),
+        )
+    add(view_menu, "cascade", "Metric Y axis", menu=metric_scale_menu)
     add(view_menu, "command", "Plot display…", command=gui.show_plot_display)
     add(menu_bar, "cascade", "View", menu=view_menu)
 

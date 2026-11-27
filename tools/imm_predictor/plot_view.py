@@ -159,7 +159,10 @@ class _IMMPredictorLayout(LayoutEngine):
         view.metric_density_axis.set_visible(
             metrics_visible
             and view.store.config.show_metric_energy_score
-            and view.store.config.show_metric_nlpd
+            and any(
+                getattr(view.store.config, field)
+                for field in metric_plotting.NLPD_DISPLAY_FIELDS
+            )
         )
         if metrics_visible:
             metric_plotting.reserve_metric_legend_space(
@@ -213,6 +216,7 @@ class IMMPlotView(tk.Frame):
         settings_visible: bool,
         on_error=None,
         on_playback_change=None,
+        metric_y_scale="linear",
     ) -> None:
         super().__init__(parent, bg=PLOT_BACKGROUND)
         self._destroyed = False
@@ -231,6 +235,7 @@ class IMMPlotView(tk.Frame):
         self._follow_ship_view_needs_focus = True
         self._coordinate_display_mode = "m"
         self._panel_group = "motion"
+        self.metric_y_scale = metric_plotting.validate_metric_y_scale(metric_y_scale)
         self.follow_ship_var = tk.BooleanVar(self, value=True)
         self.show_reference_var = tk.BooleanVar(
             self,
@@ -622,6 +627,16 @@ class IMMPlotView(tk.Frame):
         )
         self.canvas.draw_idle()
 
+    def set_metric_y_scale(self, scale) -> None:
+        """Rescale cached scores while retaining the current playback timer."""
+        scale = metric_plotting.validate_metric_y_scale(scale)
+        if scale == self.metric_y_scale:
+            return
+        self.metric_y_scale = scale
+        if self._panel_group == "metrics":
+            self._draw_metrics()
+            self.canvas.draw_idle()
+
     def _draw_metrics(self) -> None:
         origins, histories = self.store.metric_history()
         current_time = origins[max(self._observation_count() - 1, 0)]
@@ -641,6 +656,7 @@ class IMMPlotView(tk.Frame):
             show_legend=config.show_legend,
             follow_time=config.follow_metric_time,
             window_width=config.metric_window_width,
+            metric_y_scale=self.metric_y_scale,
         )
         self._metric_display_limits.clear()
 

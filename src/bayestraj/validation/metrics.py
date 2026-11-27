@@ -72,6 +72,33 @@ def gaussian_position_log_predictive_density(actual_positions, means, covariance
     )
 
 
+def student_t_nlpd_from_gaussian(gaussian_nlpd, squared_mahalanobis_distance):
+    """Recover the 2D Student-t NLPD with the same forecast mean and covariance.
+
+    The distance must use the Gaussian covariance and predictive mean. Together
+    with Gaussian NLPD it retains the normalization needed for the Student-t score.
+    """
+    gaussian_nlpd = np.asarray(gaussian_nlpd, dtype=float)
+    distance = np.asarray(squared_mahalanobis_distance, dtype=float)
+    if (
+        gaussian_nlpd.shape != distance.shape
+        or not np.isfinite(gaussian_nlpd).all()
+        or not np.isfinite(distance).all()
+        or np.any(distance < 0)
+    ):
+        raise ValueError(
+            "Gaussian NLPD and squared Mahalanobis distances must be finite, "
+            "matching arrays with nonnegative distances."
+        )
+    df = STUDENT_T_DEGREES_OF_FREEDOM
+    return (
+        gaussian_nlpd
+        - 0.5 * distance
+        + np.log((df - 2) / df)
+        + 0.5 * (df + 2) * np.log1p(distance / (df - 2))
+    )
+
+
 def latent_position_moments(x_samples, y_samples):
     """Return mean and unbiased covariance of paired latent forecast draws.
 
