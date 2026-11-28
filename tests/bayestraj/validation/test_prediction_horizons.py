@@ -321,6 +321,73 @@ def test_interleaved_methods_preserve_each_others_metadata(tmp_path, monkeypatch
     assert all(record["completed_forecast_count"] == 2 for record in records.values())
 
 
+def test_compact_metadata_updates_do_not_create_a_lock_file(tmp_path):
+    module = _module()
+    record = {"status": "running", "completed_forecast_count": 1}
+    module._store_compact_record(tmp_path, "imm.csv", record)
+    assert module._read_metadata(tmp_path) == {"imm.csv": record}
+    assert {path.name for path in tmp_path.iterdir()} == {
+        module.FORECAST_METADATA_FILENAME
+    }
+
+
+def test_parallel_metadata_writers_preserve_all_method_records_without_lock_file(
+    tmp_path,
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    module = _module()
+    records = {
+        f"method_{index}.csv": {"completed_forecast_count": index} for index in range(8)
+    }
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        jobs = [
+            workers.submit(module._store_compact_record, tmp_path, filename, record)
+            for filename, record in records.items()
+        ]
+        for job in jobs:
+            job.result(timeout=20)
+    assert module._read_metadata(tmp_path) == records
+    assert not (tmp_path / ".forecast_steps_metadata.lock").exists()
+
+
+@pytest.mark.parametrize("wait_result", [0, 0x80])
+def test_windows_metadata_mutex_releases_handles_on_write_failure(
+    monkeypatch, wait_result
+):
+    import ctypes
+
+    kernel = SimpleNamespace(
+        CreateMutexW=Mock(return_value=123),
+        WaitForSingleObject=Mock(return_value=wait_result),
+        ReleaseMutex=Mock(return_value=True),
+        CloseHandle=Mock(return_value=True),
+    )
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: kernel, raising=False)
+    with pytest.raises(OSError, match="write failed"):
+        with _module()._windows_metadata_mutex("Local\\test-forecast-metadata"):
+            raise OSError("write failed")
+    kernel.ReleaseMutex.assert_called_once_with(123)
+    kernel.CloseHandle.assert_called_once_with(123)
+
+
+def test_windows_metadata_mutex_closes_unacquired_handle_on_timeout(monkeypatch):
+    import ctypes
+
+    kernel = SimpleNamespace(
+        CreateMutexW=Mock(return_value=123),
+        WaitForSingleObject=Mock(return_value=0x102),
+        ReleaseMutex=Mock(return_value=True),
+        CloseHandle=Mock(return_value=True),
+    )
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: kernel, raising=False)
+    with pytest.raises(TimeoutError, match="metadata"):
+        with _module()._windows_metadata_mutex("Local\\test-forecast-metadata"):
+            pytest.fail("A timed-out writer must not enter the metadata update")
+    kernel.ReleaseMutex.assert_not_called()
+    kernel.CloseHandle.assert_called_once_with(123)
+
+
 def test_compact_comparison_aligns_interrupted_and_complete_runs(tmp_path, monkeypatch):
     module, _, _ = _run_compact(tmp_path, monkeypatch, "vi", fail=True)
     _run_compact(tmp_path, monkeypatch, "mcmc")
@@ -331,6 +398,261 @@ def test_compact_comparison_aligns_interrupted_and_complete_runs(tmp_path, monke
         assert table.window_count.eq(1).all()
         assert table.forecast_count.tolist() == [1, 2, 3]
         np.testing.assert_allclose(table.ade_m, [1, 1.5, 2])
+
+
+def _copy_compact_csvs(source, destination):
+    destination.mkdir()
+    for path in source.glob("*.csv"):
+        (destination / path.name).write_bytes(path.read_bytes())
+
+
+def test_compact_exports_use_metadata_json_filename(tmp_path, monkeypatch):
+    _, path, _ = _run_compact(tmp_path, monkeypatch, "vi")
+    assert (path.parent / "metadata.json").is_file()
+    assert not (path.parent / "forecast_steps_metadata.json").exists()
+
+
+def test_compact_comparison_works_with_csvs_alone(tmp_path, monkeypatch):
+    module = _module()
+    for method in ("imm", "smc", "vi", "mcmc"):
+        _run_compact(tmp_path, monkeypatch, method)
+    expected = module.read_prediction_horizon_evaluations(tmp_path / "results")
+    csv_only = tmp_path / "csv_only"
+    _copy_compact_csvs(tmp_path / "results", csv_only)
+    plots = []
+    monkeypatch.setattr(
+        module.runtime_plotting,
+        "plot_prediction_horizon_comparison",
+        lambda models, **options: plots.append(models) or [],
+    )
+    actual = module.run_prediction_horizon_comparison(csv_only, show=False)
+    assert list(actual) == list(expected)
+    for label in expected:
+        pd.testing.assert_frame_equal(actual[label], expected[label])
+    assert len(plots) == 1
+    assert (csv_only / module.FORECAST_SUMMARY_FILENAME).is_file()
+    assert not (csv_only / "metadata.json").exists()
+
+
+def test_compact_comparison_accepts_metadata_for_only_some_models(
+    tmp_path, monkeypatch
+):
+    module = _module()
+    for method in ("vi", "mcmc"):
+        _run_compact(tmp_path, monkeypatch, method)
+    csv_only = tmp_path / "partial_metadata"
+    _copy_compact_csvs(tmp_path / "results", csv_only)
+    records = module._read_metadata(tmp_path / "results")
+    module._write_metadata(
+        csv_only, {"bayesian_ctrv_vi_07.csv": records["bayesian_ctrv_vi_07.csv"]}
+    )
+    models = module.read_prediction_horizon_evaluations(csv_only)
+    assert list(models) == ["Bayesian CTRV (VI, T=7)", "Bayesian CTRV (MCMC, T=7)"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("horizon_steps", 1.5),
+        ("horizon_seconds", 0),
+        ("horizon_seconds", np.nan),
+        ("configured_observation_count", 7.5),
+        ("inference_method", "unknown"),
+        ("point_estimate", "unknown"),
+        ("runtime_prediction_count", 99),
+        ("joint_coverage_90", 0.0),
+    ],
+)
+def test_csv_only_comparison_still_rejects_invalid_forecast_fields(
+    tmp_path, monkeypatch, field, value
+):
+    module, path, _ = _run_compact(tmp_path, monkeypatch, "vi")
+    csv_only = tmp_path / "invalid_csv"
+    _copy_compact_csvs(path.parent, csv_only)
+    table = pd.read_csv(csv_only / path.name)
+    table[field] = table[field].astype(object)
+    table.loc[0, field] = value
+    table.to_csv(csv_only / path.name, index=False)
+    with pytest.raises(ValueError):
+        module.read_prediction_horizon_evaluations(csv_only)
+
+
+@pytest.mark.parametrize(
+    "field,value", [("point_estimate", "median"), ("horizon_seconds", 0.01)]
+)
+def test_csv_only_comparison_still_checks_cross_model_consistency(
+    tmp_path, monkeypatch, field, value
+):
+    module = _module()
+    for method in ("vi", "mcmc"):
+        _run_compact(tmp_path, monkeypatch, method)
+    csv_only = tmp_path / "mismatched_csvs"
+    _copy_compact_csvs(tmp_path / "results", csv_only)
+    path = csv_only / "bayesian_ctrv_mcmc_07.csv"
+    table = pd.read_csv(path)
+    if field == "point_estimate":
+        table[field] = value
+    else:
+        table[field] += value
+    table.to_csv(path, index=False)
+    with pytest.raises(ValueError, match="point_estimate|horizon_seconds"):
+        module.read_prediction_horizon_evaluations(csv_only)
+
+
+def test_legacy_forecast_metadata_filename_remains_readable(tmp_path, monkeypatch):
+    module, path, _ = _run_compact(tmp_path, monkeypatch, "vi")
+    legacy = tmp_path / "legacy_metadata"
+    _copy_compact_csvs(path.parent, legacy)
+    metadata = path.parent / module.FORECAST_METADATA_FILENAME
+    (legacy / "forecast_steps_metadata.json").write_bytes(metadata.read_bytes())
+    models = module.read_prediction_horizon_evaluations(legacy)
+    assert list(models) == ["Bayesian CTRV (VI, T=7)"]
+
+
+def test_present_invalid_metadata_is_not_silently_ignored(tmp_path, monkeypatch):
+    module, path, _ = _run_compact(tmp_path, monkeypatch, "vi")
+    (path.parent / "metadata.json").write_text("invalid JSON", encoding="utf-8")
+    with pytest.raises(ValueError, match="metadata"):
+        module.read_prediction_horizon_evaluations(path.parent)
+
+
+def test_metadata_writer_preserves_legacy_records_when_creating_metadata_json(tmp_path):
+    module = _module()
+    previous = {"imm.csv": {"completed_forecast_count": 1}}
+    legacy = tmp_path / "forecast_steps_metadata.json"
+    contents = json.dumps({"version": 1, "evaluations": previous})
+    legacy.write_text(contents, encoding="utf-8")
+    module._store_compact_record(
+        tmp_path, "bayesian_ctrv_vi_07.csv", {"completed_forecast_count": 2}
+    )
+    assert (tmp_path / "metadata.json").is_file()
+    assert module._read_metadata(tmp_path) == {
+        **previous,
+        "bayesian_ctrv_vi_07.csv": {"completed_forecast_count": 2},
+    }
+    assert legacy.read_text(encoding="utf-8") == contents
+
+
+def test_metadata_json_takes_precedence_over_legacy_metadata(tmp_path):
+    module = _module()
+    current = {"imm.csv": {"completed_forecast_count": 2}}
+    module._write_metadata(tmp_path, current)
+    (tmp_path / "forecast_steps_metadata.json").write_text(
+        json.dumps(
+            {"version": 1, "evaluations": {"imm.csv": {"completed_forecast_count": 1}}}
+        ),
+        encoding="utf-8",
+    )
+    assert module._read_metadata(tmp_path) == current
+
+
+def test_metadata_replace_retries_temporary_denial_without_changing_old_json(
+    tmp_path, monkeypatch
+):
+    import time
+
+    module = _module()
+    original = {"imm.csv": {"status": "running", "completed_forecast_count": 449}}
+    updated = {"imm.csv": {"status": "running", "completed_forecast_count": 450}}
+    module._write_metadata(tmp_path, original)
+    replace = Path.replace
+    attempts, delays = [], []
+
+    def temporarily_locked(source, destination):
+        attempts.append(destination)
+        assert module._read_metadata(tmp_path) == original
+        if len(attempts) < 3:
+            raise PermissionError(13, "metadata is temporarily locked")
+        return replace(source, destination)
+
+    monkeypatch.setattr(Path, "replace", temporarily_locked)
+    monkeypatch.setattr(time, "sleep", delays.append)
+    module._write_metadata(tmp_path, updated)
+    assert len(attempts) == 3 and len(delays) == 2
+    assert all(0 < delay <= 1 for delay in delays)
+    assert module._read_metadata(tmp_path) == updated
+
+
+def test_metadata_replace_reports_persistent_denial_and_preserves_existing_file(
+    tmp_path, monkeypatch
+):
+    import time
+
+    module = _module()
+    original = {"imm.csv": {"status": "complete", "completed_forecast_count": 449}}
+    module._write_metadata(tmp_path, original)
+    attempts = []
+
+    def permanently_locked(source, destination):
+        attempts.append(destination)
+        raise PermissionError(13, "metadata is permanently locked")
+
+    monkeypatch.setattr(Path, "replace", permanently_locked)
+    monkeypatch.setattr(time, "sleep", lambda delay: None)
+    with pytest.raises(PermissionError, match="metadata.*permission|metadata.*denied"):
+        module._write_metadata(tmp_path, {})
+    assert 1 < len(attempts) <= 10
+    assert module._read_metadata(tmp_path) == original
+
+
+def test_metadata_replace_does_not_retry_unrelated_io_errors(tmp_path, monkeypatch):
+    import errno
+    import time
+
+    module = _module()
+    attempts, delays = [], []
+
+    def disk_full(source, destination):
+        attempts.append(destination)
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(Path, "replace", disk_full)
+    monkeypatch.setattr(time, "sleep", delays.append)
+    with pytest.raises(OSError) as error:
+        module._write_metadata(tmp_path, {})
+    assert error.value.errno == errno.ENOSPC
+    assert len(attempts) == 1 and not delays
+
+
+def test_temporary_metadata_lock_does_not_repeat_or_drop_imm_forecasts(
+    tmp_path, monkeypatch
+):
+    import time
+
+    module = _module()
+    replace = Path.replace
+    attempts = []
+
+    def lock_after_first_forecast(source, destination):
+        attempts.append(destination)
+        if len(attempts) in (3, 4):
+            raise PermissionError(13, "metadata is temporarily locked")
+        return replace(source, destination)
+
+    monkeypatch.setattr(Path, "replace", lock_after_first_forecast)
+    monkeypatch.setattr(time, "sleep", lambda delay: None)
+    _, path, calls = _run_compact(tmp_path, monkeypatch, "imm")
+    assert len(calls) == 1
+    table = pd.read_csv(path)
+    assert table.groupby("window_index").size().tolist() == [3, 3]
+    assert module._read_metadata(path.parent)[path.name]["status"] == "complete"
+
+
+def test_interruption_metadata_error_does_not_hide_original_fit_error(
+    tmp_path, monkeypatch, caplog
+):
+    module = _module()
+    store = module._store_compact_record
+
+    def lock_interrupt_status(directory, filename, record):
+        if record["status"] == "interrupted":
+            raise PermissionError(13, "metadata is locked")
+        return store(directory, filename, record)
+
+    monkeypatch.setattr(module, "_store_compact_record", lock_interrupt_status)
+    _, path, _ = _run_compact(tmp_path, monkeypatch, "imm", fail=True)
+    assert len(pd.read_csv(path)) == 3
+    assert "metadata" in caplog.text.lower()
 
 
 def _run(tmp_path, monkeypatch, **overrides):
@@ -494,7 +816,7 @@ def test_models_require_the_same_available_forecast_steps(tmp_path):
 
 def test_partial_metadata_cannot_hide_mixed_automated_prefixes(tmp_path, monkeypatch):
     module, _outputs, _calls = _run(tmp_path, monkeypatch)
-    path = tmp_path / "results/forecast_steps_metadata.json"
+    path = tmp_path / "results" / module.FORECAST_METADATA_FILENAME
     content = json.loads(path.read_text())
     content["evaluations"].pop("forecast_step_01/bayesian_ctrv_vi_04.csv")
     path.write_text(json.dumps(content))
@@ -505,7 +827,7 @@ def test_partial_metadata_cannot_hide_mixed_automated_prefixes(tmp_path, monkeyp
 @pytest.mark.parametrize("value", [True, 1.0])
 def test_metadata_prediction_counts_require_integers(tmp_path, monkeypatch, value):
     module, _outputs, _calls = _run(tmp_path, monkeypatch)
-    path = tmp_path / "results/forecast_steps_metadata.json"
+    path = tmp_path / "results" / module.FORECAST_METADATA_FILENAME
     content = json.loads(path.read_text())
     content["evaluations"]["forecast_step_01/bayesian_ctrv_vi_04.csv"][
         "prediction_count"
@@ -527,7 +849,7 @@ def test_forecast_workflows_preserve_unrelated_results_metadata_and_summary(
 ):
     directory = tmp_path / "results"
     directory.mkdir()
-    metadata = directory / "metadata.json"
+    metadata = directory / "other_metadata.json"
     summary = directory / "summary.csv"
     metadata.write_text("unrelated metadata")
     summary.write_text("unrelated summary")
@@ -540,7 +862,7 @@ def test_forecast_workflows_preserve_unrelated_results_metadata_and_summary(
     module.run_prediction_horizon_comparison(directory, show=False)
     assert metadata.read_text() == "unrelated metadata"
     assert summary.read_text() == "unrelated summary"
-    assert (directory / "forecast_steps_metadata.json").is_file()
+    assert (directory / module.FORECAST_METADATA_FILENAME).is_file()
     assert (directory / "forecast_steps_summary.csv").is_file()
 
 
@@ -569,7 +891,7 @@ def test_evaluation_runs_each_model_once_and_exports_three_compatible_prefixes(
             assert table["horizon_step"].unique().tolist() == list(range(1, count + 1))
             assert "time" not in table and "forecast_origin_time" not in table
     metadata = json.loads(
-        (tmp_path / "results/forecast_steps_metadata.json").read_text()
+        (tmp_path / "results" / module.FORECAST_METADATA_FILENAME).read_text()
     )
     assert len(metadata["evaluations"]) == 6
     assert all(
@@ -653,7 +975,7 @@ def test_saved_comparison_rejects_stale_or_incompatible_forecasts(
     if problem != "hash":
         import hashlib
 
-        metadata_path = tmp_path / "results/forecast_steps_metadata.json"
+        metadata_path = tmp_path / "results" / module.FORECAST_METADATA_FILENAME
         metadata = json.loads(metadata_path.read_text())
         metadata["evaluations"]["forecast_step_02/bayesian_ctrv_vi_04.csv"][
             "sha256"
@@ -954,7 +1276,7 @@ def test_export_failure_stops_without_creating_metadata(tmp_path, monkeypatch):
     )
     with pytest.raises(OSError, match="Could not export forecast CSV"):
         _run(tmp_path, monkeypatch, methods=("vi",))
-    assert not (tmp_path / "results/forecast_steps_metadata.json").exists()
+    assert not (tmp_path / "results" / module.FORECAST_METADATA_FILENAME).exists()
 
 
 def test_partial_reruns_cannot_mix_old_and_new_forecast_generations(

@@ -4,10 +4,13 @@ import argparse
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 import re
+import time
 import uuid
 import warnings
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -32,8 +35,10 @@ METHOD_LABELS = {
     "vi": "Bayesian CTRV (VI)",
     "mcmc": "Bayesian CTRV (MCMC)",
 }
-FORECAST_METADATA_FILENAME = "forecast_steps_metadata.json"
+FORECAST_METADATA_FILENAME = "metadata.json"
+LEGACY_FORECAST_METADATA_FILENAME = "forecast_steps_metadata.json"
 FORECAST_SUMMARY_FILENAME = "forecast_steps_summary.csv"
+METADATA_REPLACE_ATTEMPTS = 8
 COMPACT_FORMAT = "forecast_metrics_v1"
 COMPACT_METRIC_COLUMNS = (
     "inference_method",
@@ -173,7 +178,15 @@ def _run_compact_evaluation(
                 )
         except BaseException:
             record["status"] = "interrupted"
-            _store_compact_record(directory, destination.name, record)
+            try:
+                _store_compact_record(directory, destination.name, record)
+            except OSError as metadata_error:
+                logging.getLogger(__name__).warning(
+                    "Could not record interrupted evaluation metadata for %s: %s. "
+                    "CSV rows already written remain available.",
+                    destination,
+                    metadata_error,
+                )
             raise
     record["status"] = "complete"
     record["sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
@@ -237,7 +250,9 @@ def _require_common_cohort(tables):
 def _read_metadata(directory):
     path = directory / FORECAST_METADATA_FILENAME
     if not path.exists():
-        return {}
+        path = directory / LEGACY_FORECAST_METADATA_FILENAME
+        if not path.exists():
+            return {}
     try:
         content = json.loads(path.read_text(encoding="utf-8"))
         if (
@@ -255,6 +270,7 @@ def _read_metadata(directory):
 
 
 def _write_metadata(directory, records):
+    """Replace JSON atomically, tolerating brief filesystem access denials."""
     path = directory / FORECAST_METADATA_FILENAME
     with TemporaryDirectory(prefix=".bayestraj-horizons-", dir=directory) as work:
         temporary = Path(work) / "metadata.json"
@@ -262,34 +278,83 @@ def _write_metadata(directory, records):
             json.dumps({"version": 1, "evaluations": records}, indent=2) + "\n",
             encoding="utf-8",
         )
-        temporary.replace(path)
+        for attempt in range(METADATA_REPLACE_ATTEMPTS):
+            try:
+                temporary.replace(path)
+                return
+            except PermissionError as error:
+                if attempt + 1 == METADATA_REPLACE_ATTEMPTS:
+                    raise PermissionError(
+                        f"Could not update forecast metadata {path}: access denied "
+                        f"after {METADATA_REPLACE_ATTEMPTS} attempts. Close programs "
+                        "using this file and check write permissions."
+                    ) from error
+                time.sleep(min(0.05 * 2**attempt, 0.5))
+
+
+@contextmanager
+def _windows_metadata_mutex(name):
+    """Coordinate writers through a named kernel mutex without a lock file."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.ReleaseMutex.argtypes = [wintypes.HANDLE]
+    kernel.ReleaseMutex.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    mutex = kernel.CreateMutexW(None, False, name)
+    if not mutex:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        result = kernel.WaitForSingleObject(mutex, 10_000)
+        if result == 0x102:
+            raise TimeoutError("Timed out waiting to update forecast metadata.")
+        if result not in (
+            0,
+            0x80,
+        ):  # A previous writer may have exited while owning it.
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            if not kernel.ReleaseMutex(mutex):
+                raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel.CloseHandle(mutex)
+
+
+@contextmanager
+def _metadata_guard(directory):
+    """Serialize updates using OS objects, with no extra file in the output folder."""
+    if os.name == "nt":
+        location = os.path.normcase(str(Path(directory).resolve()))
+        identifier = hashlib.sha256(location.encode("utf-8")).hexdigest()
+        with _windows_metadata_mutex(
+            f"Local\\bayestraj.forecast-metadata.{identifier}"
+        ):
+            yield
+    else:
+        import fcntl
+
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
 
 
 def _store_compact_record(directory, filename, record):
     """Merge only this run's record while other method processes are exporting."""
-    with (directory / ".forecast_steps_metadata.lock").open("a+b") as lock:
-        if lock.tell() == 0:
-            lock.write(b"\0")
-            lock.flush()
-        lock.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            records = _read_metadata(directory)
-            records[filename] = record.copy()
-            _write_metadata(directory, records)
-        finally:
-            if os.name == "nt":
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    with _metadata_guard(directory):
+        records = _read_metadata(directory)
+        records[filename] = record.copy()
+        _write_metadata(directory, records)
 
 
 def run_prediction_horizon_evaluation(
@@ -603,7 +668,7 @@ def _align_common_origins(tables):
 
 
 def _read_compact_metrics(path, record):
-    """Validate completed per-origin batches before aggregating their metrics."""
+    """Validate CSV batches and use optional metadata for provenance checks."""
     table = pd.read_csv(path, float_precision="round_trip")
     required = set(COMPACT_METRIC_COLUMNS) - {
         "student_t_negative_log_predictive_density",
@@ -616,28 +681,33 @@ def _read_compact_metrics(path, record):
     missing = required.difference(table.columns)
     if missing or table.empty:
         raise ValueError(f"Empty compact metrics or missing columns: {sorted(missing)}")
-    if record is None or record.get("format") != COMPACT_FORMAT:
-        raise ValueError(
-            "Compact metrics require their forecast_steps_metadata.json record."
-        )
-    if (
-        record.get("status") == "complete"
-        and record.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest()
-    ):
-        raise ValueError("Forecast CSV no longer matches its metadata.")
-    method = record["inference_method"]
-    if method not in METHOD_LABELS or not table.inference_method.eq(method).all():
+    methods = table.inference_method.drop_duplicates()
+    if len(methods) != 1 or methods.iloc[0] not in METHOD_LABELS:
         raise ValueError("Unsupported or inconsistent inference_method.")
-    count = _positive_integer("observation_count", record["observation_count"])
+    method = methods.iloc[0]
+    count = 0
+    if method in {"vi", "mcmc"}:
+        configured = pd.to_numeric(table.configured_observation_count, errors="raise")
+        if (
+            not np.isfinite(configured.to_numpy(dtype=float)).all()
+            or configured.nunique() != 1
+            or not configured.eq(np.floor(configured)).all()
+            or (configured < 2).any()
+        ):
+            raise ValueError(
+                "configured_observation_count must contain one integer >= 2."
+            )
+        count = int(configured.iloc[0])
     if path.name != _filename(method, count):
-        raise ValueError("CSV path disagrees with metadata.")
-    if (
-        method in {"vi", "mcmc"}
-        and not table.configured_observation_count.eq(count).all()
-    ):
-        raise ValueError("configured_observation_count disagrees with metadata.")
-    if not table.point_estimate.eq(record.get("point_estimate")).all():
-        raise ValueError("point_estimate disagrees with metadata.")
+        raise ValueError(
+            "CSV path disagrees with inference_method or configured_observation_count."
+        )
+    if table.point_estimate.nunique(dropna=False) != 1 or table.point_estimate.iloc[
+        0
+    ] not in {"mean", "median"}:
+        raise ValueError(
+            "point_estimate must contain one supported value: mean or median."
+        )
     finite = (
         "window_index",
         "forecast_origin_seconds",
@@ -662,13 +732,10 @@ def _read_compact_metrics(path, record):
             raise ValueError(f"{field} must contain integers.")
         table[field] = table[field].astype(int)
     counts = _prediction_counts(table.horizon_steps.unique())
-    if (
-        tuple(record["prediction_counts"]) != counts
-        or not table.runtime_prediction_count.eq(max(counts)).all()
-    ):
-        raise ValueError("Prediction counts disagree with metadata.")
-    if record.get("runtime_prediction_count") != max(counts):
-        raise ValueError("Runtime prediction count disagrees with metadata.")
+    if not table.runtime_prediction_count.eq(max(counts)).all():
+        raise ValueError(
+            "runtime_prediction_count must match the maximum horizon_steps."
+        )
     if table.duplicated(["forecast_origin_seconds", "horizon_steps"]).any():
         raise ValueError("Duplicate forecast origins and horizons.")
     table = table.sort_values(["forecast_origin_seconds", "horizon_steps"]).reset_index(
@@ -698,6 +765,8 @@ def _read_compact_metrics(path, record):
     for field in ("joint_coverage_50", "joint_coverage_90"):
         if not table[field].between(0, 1).all():
             raise ValueError(f"{field} must lie between zero and one.")
+    if (table.joint_coverage_50 > table.joint_coverage_90 + 1e-12).any():
+        raise ValueError("joint_coverage_50 must not exceed joint_coverage_90.")
     for field in ("converged", "mcmc_diagnostics_ok"):
         if (
             field in table
@@ -707,6 +776,27 @@ def _read_compact_metrics(path, record):
             .all()
         ):
             raise ValueError(f"{field} must contain boolean values.")
+    if record is not None:
+        if record.get("format") != COMPACT_FORMAT:
+            raise ValueError("Unsupported compact metadata format.")
+        if (
+            record.get("status") == "complete"
+            and record.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest()
+        ):
+            raise ValueError("Forecast CSV no longer matches its metadata.")
+        if record["inference_method"] != method:
+            raise ValueError("inference_method disagrees with metadata.")
+        recorded_count = _positive_integer(
+            "metadata observation_count", record["observation_count"]
+        )
+        if method in {"vi", "mcmc"} and recorded_count != count:
+            raise ValueError("configured_observation_count disagrees with metadata.")
+        if not table.point_estimate.eq(record.get("point_estimate")).all():
+            raise ValueError("point_estimate disagrees with metadata.")
+        if tuple(record["prediction_counts"]) != counts or record.get(
+            "runtime_prediction_count"
+        ) != max(counts):
+            raise ValueError("Prediction counts disagree with metadata.")
     return table, method, count
 
 
@@ -760,7 +850,7 @@ def _summarize_compact_metrics(table, method):
 
 
 def _read_compact_evaluations(directory, paths, records):
-    tables, configurations, ordering, active = {}, {}, {}, {}
+    tables, configurations, ordering, active, methods = {}, {}, {}, {}, {}
     for path in paths:
         try:
             record = records.get(path.name)
@@ -772,11 +862,15 @@ def _read_compact_evaluations(directory, paths, records):
                 raise ValueError("Duplicate model configuration.")
         except (KeyError, TypeError, ValueError, OSError) as error:
             raise ValueError(f"{path.name}: {error}") from error
-        tables[label], active[label] = table, record
+        tables[label], methods[label] = table, method
+        if record is not None:
+            active[label] = record
         configurations[label] = tuple(sorted(table.horizon_steps.unique()))
         ordering[label] = (tuple(METHOD_LABELS).index(method), count)
     if len(set(configurations.values())) != 1:
         raise ValueError("Each model must contain the same prediction counts.")
+    if len({table.point_estimate.iloc[0] for table in tables.values()}) != 1:
+        raise ValueError("Models require a matching point_estimate.")
     for field in (
         "data_file",
         "data_sha256",
@@ -830,16 +924,14 @@ def _read_compact_evaluations(directory, paths, records):
                 "Models require matching horizon_seconds at shared origins."
             )
         reference = seconds
-        models[label] = _summarize_compact_metrics(
-            table, active[label]["inference_method"]
-        )
+        models[label] = _summarize_compact_metrics(table, methods[label])
     return models
 
 
 def read_prediction_horizon_evaluations(input_dir):
     """Compare compact metric CSVs, falling back to legacy forecast_step_* folders.
 
-    Metadata is optional for manually added legacy CSVs. Where available, it protects
+    Metadata is optional. Where available, it protects
     exported prefixes against modification and mixed generations. Every model
     must provide the same forecast steps; metrics use their shared origins.
     """
