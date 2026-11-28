@@ -1175,15 +1175,6 @@ def plot_observation_count_comparison(
     return tuple(figures)
 
 
-def _forecast_configuration_label(label, prediction_count):
-    """Keep the model and its method/window/horizon parameters on two lines."""
-    if label.endswith(")"):
-        label = f"{label[:-1]}, H={prediction_count})"
-    else:
-        label = f"{label} (H={prediction_count})"
-    return label.replace(" (", "\n(")
-
-
 def plot_prediction_horizon_comparison(
     models,
     *,
@@ -1194,7 +1185,7 @@ def plot_prediction_horizon_comparison(
     metric_y_scale="linear",
     plot_language="de",
 ):
-    """Plot saved prefix metrics against the number of future positions."""
+    """Plot prefix metrics with sparse horizon ticks and one table per model."""
     if metric_y_scale not in {"linear", "symlog"}:
         raise ValueError("metric_y_scale must be 'linear' or 'symlog'.")
     if plot_language not in COMPARISON_PLOT_TEXT:
@@ -1219,6 +1210,21 @@ def plot_prediction_horizon_comparison(
     layout_rect = (0, 0.08 if "\n" in configuration_note else 0.06, 1, 1)
     colors = _comparison_series_colors(list(models.values()))
     style = RUNTIME_PLOT_STYLE
+    counts = sorted(
+        {int(count) for table in models.values() for count in table["prediction_count"]}
+    )
+    ticks = counts
+    if len(counts) > 12:
+        candidates = MaxNLocator(nbins=10, integer=True).tick_values(
+            counts[0], counts[-1]
+        )
+        ticks = np.unique(
+            [
+                counts[0],
+                *candidates[(candidates > counts[0]) & (candidates < counts[-1])],
+                counts[-1],
+            ]
+        )
     if output_dir is not None:
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -1257,15 +1263,7 @@ def plot_prediction_horizon_comparison(
         else:
             lower, upper = axis.get_ylim()
             axis.set_ylim(min(0.0, lower), max(0.0, upper))
-        axis.set_xticks(
-            sorted(
-                {
-                    int(count)
-                    for table in models.values()
-                    for count in table["prediction_count"]
-                }
-            )
-        )
+        axis.set_xticks(ticks)
         axis.set_xlabel(xlabel, fontsize=style.axis_label_font_size)
         axis.set_ylabel(ylabel, fontsize=style.axis_label_font_size)
         axis.tick_params(axis="both", labelsize=style.axis_tick_font_size)
@@ -1286,50 +1284,58 @@ def plot_prediction_horizon_comparison(
             _show_comparison_figure(figure)
         figures.append((figure, axis))
     if show_summary_table:
-        configurations = {
-            _forecast_configuration_label(label, int(row["prediction_count"])): [
-                row[metric] for metric in PREDICTION_HORIZON_METRICS
-            ]
-            for label, table in zip(labels, models.values(), strict=True)
-            for _, row in table.iterrows()
-        }
-        summary = pd.DataFrame(
-            {
-                "metric": list(PREDICTION_HORIZON_METRICS),
-                **configurations,
-                "preferred": [
-                    f"near {metric.rsplit('_', 1)[1]}%"
-                    if metric.startswith("joint_coverage_")
-                    else "lower"
-                    for metric in PREDICTION_HORIZON_METRICS
-                ],
+        for (model_name, table), label in zip(models.items(), labels, strict=True):
+            configurations = {
+                f"H={int(row['prediction_count'])}": [
+                    row[metric] for metric in PREDICTION_HORIZON_METRICS
+                ]
+                for _, row in table.sort_values("prediction_count").iterrows()
             }
-        )
-        note = f"{text['forecast_summary_note']}\n{configuration_note}"
-        figure, axis = _plot_comparison_summary_table(
-            summary,
-            list(configurations),
-            text={
-                **text,
-                "metric": "Konfiguration" if plot_language == "de" else "Configuration",
-                "summary_note": note,
-            },
-            title=title,
-            metric_labels={
-                metric: label[0] for metric, label in PREDICTION_HORIZON_METRICS.items()
-            },
-            transpose=True,
-            metric_column_width=1.1,
-            label_column_width=2.8,
-            row_height=0.5,
-        )
-        if output_dir is not None:
-            figure.savefig(
-                output_dir / "metrics_summary.png", dpi=150, bbox_inches="tight"
+            summary = pd.DataFrame(
+                {
+                    "metric": list(PREDICTION_HORIZON_METRICS),
+                    **configurations,
+                    "preferred": [
+                        f"near {metric.rsplit('_', 1)[1]}%"
+                        if metric.startswith("joint_coverage_")
+                        else "lower"
+                        for metric in PREDICTION_HORIZON_METRICS
+                    ],
+                }
             )
-        if show:
-            _show_comparison_figure(figure)
-        figures.append((figure, axis))
+            note = (
+                f"{text['forecast_summary_note']}\n"
+                f"{_comparison_configuration_note(text, [label])}"
+            )
+            figure, axis = _plot_comparison_summary_table(
+                summary,
+                list(configurations),
+                text={**text, "metric": "H", "summary_note": note},
+                title=f"{title}\n{label}",
+                metric_labels={
+                    metric: spec[0]
+                    for metric, spec in PREDICTION_HORIZON_METRICS.items()
+                },
+                transpose=True,
+                metric_column_width=1.1,
+                label_column_width=1.1,
+                row_height=0.4,
+                compact_layout=True,
+            )
+            if output_dir is not None:
+                filename = "_".join(
+                    "".join(char if char.isalnum() else " " for char in model_name)
+                    .lower()
+                    .split()
+                )
+                figure.savefig(
+                    output_dir / f"metrics_summary_{filename}.png",
+                    dpi=150,
+                    bbox_inches="tight",
+                )
+            if show:
+                _show_comparison_figure(figure)
+            figures.append((figure, axis))
     return tuple(figures)
 
 
@@ -1344,6 +1350,7 @@ def _plot_comparison_summary_table(
     metric_column_width=1.5,
     label_column_width=2.0,
     row_height=0.35,
+    compact_layout=False,
 ):
     """Render the computed comparison summary without recalculating metrics."""
     style = RUNTIME_PLOT_STYLE
@@ -1421,7 +1428,7 @@ def _plot_comparison_summary_table(
         colWidths=[metric_width]
         + [(1 - metric_width) / (len(column_labels) - 1)] * (len(column_labels) - 1),
         cellLoc="right",
-        bbox=(0, 0.12, 1, 0.84),
+        bbox=(0, 0, 1, 1) if compact_layout else (0, 0.12, 1, 0.84),
     )
     table.auto_set_font_size(False)
     table.set_fontsize(style.axis_tick_font_size)
@@ -1433,18 +1440,21 @@ def _plot_comparison_summary_table(
             cell.get_text().set_weight("bold")
         if column == 0:
             cell.get_text().set_ha("left")
-    figure.suptitle(
+    heading = figure.suptitle(
         title if title is not None else f"{text['title']} ({text['summary']})",
         fontsize=style.title_font_size,
         fontweight=style.title_font_weight,
     )
-    figure.text(0.5, 0.04, text["summary_note"], ha="center", fontsize=9)
-    figure.tight_layout(rect=(0, 0.1, 1, 0.93))
-    _fit_comparison_table_rows(figure, table)
+    caption = figure.text(0.5, 0.04, text["summary_note"], ha="center", fontsize=9)
+    if compact_layout:
+        _fit_comparison_table_rows(figure, table, heading=heading, caption=caption)
+    else:
+        figure.tight_layout(rect=(0, 0.1, 1, 0.93))
+        _fit_comparison_table_rows(figure, table)
     return figure, axis
 
 
-def _fit_comparison_table_rows(figure, table):
+def _fit_comparison_table_rows(figure, table, *, heading=None, caption=None):
     """Allocate each row from its rendered text height and vertical padding."""
     figure.canvas.draw()
     renderer = figure.canvas.get_renderer()
@@ -1457,7 +1467,28 @@ def _fit_comparison_table_rows(figure, table):
     available_height = table.get_window_extent(renderer).height
     for (row, _column), cell in table.get_celld().items():
         cell.set_height(row_heights[row] / required_height)
-    if required_height > available_height:
+    if heading is not None:
+        # Fixed point spacing keeps long tables close to their title and notes.
+        margin = renderer.points_to_pixels(10)
+        gap = renderer.points_to_pixels(8)
+        heading_height = heading.get_window_extent(renderer).height
+        caption_height = caption.get_window_extent(renderer).height
+        width = figure.bbox.width
+        height = required_height + heading_height + caption_height + 2 * (margin + gap)
+        figure.set_size_inches(width / figure.dpi, height / figure.dpi)
+        heading.set_y(1 - margin / height)
+        heading.set_va("top")
+        caption.set_y(margin / height)
+        caption.set_va("bottom")
+        table.axes.set_position(
+            (
+                margin / width,
+                (margin + caption_height + gap) / height,
+                1 - 2 * margin / width,
+                required_height / height,
+            )
+        )
+    elif required_height > available_height:
         width, height = figure.get_size_inches()
         figure.set_size_inches(width, height * required_height / available_height)
         figure.tight_layout(rect=(0, 0.1, 1, 0.93))

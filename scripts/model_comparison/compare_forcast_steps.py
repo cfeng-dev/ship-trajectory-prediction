@@ -5,7 +5,7 @@ from bayestraj.paths import project_path
 
 INPUT_DIR = project_path("results/forecast_evaluation")
 SHOW_POINTS = True
-SHOW_SUMMARY_TABLE = True
+SHOW_SUMMARY_TABLE = False  # Show metric diagrams without comparison tables.
 METRIC_Y_SCALE = "linear"  # "linear" or "symlog".
 PLOT_LANGUAGE = "de"  # "de" or "en".
 

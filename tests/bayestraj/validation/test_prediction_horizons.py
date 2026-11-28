@@ -995,7 +995,7 @@ def test_horizon_plots_use_position_counts_and_keep_coverage_nominal_lines(
         models, show=False, show_summary_table=True, plot_language=language
     )
     try:
-        assert len(figures) == 8
+        assert len(figures) == 7 + len(models)
         for _figure, axis in figures[:7]:
             assert "Position" in axis.get_xlabel() or "position" in axis.get_xlabel()
             for line in axis.lines[: len(models)]:
@@ -1012,7 +1012,8 @@ def test_horizon_plots_use_position_counts_and_keep_coverage_nominal_lines(
                 item for item in figure.texts if text["horizon_note"] in item.get_text()
             ]
             assert len(captions) == 1
-            assert text["window_note"] in captions[0].get_text()
+            if axis.axison or "T=" in figure._suptitle.get_text():
+                assert text["window_note"] in captions[0].get_text()
             figure.canvas.draw()
             renderer = figure.canvas.get_renderer()
             bounds = captions[0].get_window_extent(renderer)
@@ -1043,28 +1044,34 @@ def test_forecast_summary_configuration_labels_fit_their_cells(
         models, show=False, show_summary_table=True, plot_language=language
     )
     try:
-        figure, axis = figures[-1]
-        cells = axis.tables[0].get_celld()
-        assert len(cells) == (1 + len(prediction_counts) * model_count) * 8
-        assert cells[1, 1].get_text().get_text() == "9.830"
-        for index, (_label, method) in enumerate(specs):
+        tables = [(figure, axis) for figure, axis in figures if axis.tables]
+        assert len(tables) == model_count
+        for (figure, axis), (_label, method) in zip(tables, specs, strict=True):
+            cells = axis.tables[0].get_celld()
+            assert len(cells) == (1 + len(prediction_counts)) * 8
+            assert cells[1, 1].get_text().get_text() == "9.830"
+            title = figure._suptitle.get_text()
+            assert method.upper() in title
+            if method in {"vi", "mcmc"}:
+                assert f"T={4 if method == 'vi' else 7}" in title
             for position, count in enumerate(prediction_counts, start=1):
-                cell = cells[len(prediction_counts) * index + position, 0]
-                label = cell.get_text().get_text()
-                assert method.upper() in label
-                assert f"H={count}" in label
-                if method in {"vi", "mcmc"}:
-                    assert f"T={4 if method == 'vi' else 7}" in label
-        for width in (figure.get_figwidth(), 9.0):
-            figure.set_size_inches(width, figure.get_figheight(), forward=False)
-            figure.canvas.draw()
-            renderer = figure.canvas.get_renderer()
-            for cell in cells.values():
-                bounds = cell.get_window_extent(renderer)
-                text_bounds = cell.get_text().get_window_extent(renderer)
-                assert bounds.x0 <= text_bounds.x0 < text_bounds.x1 <= bounds.x1
-                assert bounds.y0 + 3 <= text_bounds.y0 < text_bounds.y1 <= bounds.y1 - 3
-                assert cell.get_text().get_fontsize() >= 10
+                assert cells[position, 0].get_text().get_text() == f"H={count}"
+            for width in (figure.get_figwidth(), 9.0):
+                figure.set_size_inches(width, figure.get_figheight(), forward=False)
+                figure.canvas.draw()
+                renderer = figure.canvas.get_renderer()
+                _assert_compact_forecast_table_spacing(figure, axis, renderer)
+                for cell in cells.values():
+                    bounds = cell.get_window_extent(renderer)
+                    text_bounds = cell.get_text().get_window_extent(renderer)
+                    assert bounds.x0 <= text_bounds.x0 < text_bounds.x1 <= bounds.x1
+                    assert (
+                        bounds.y0 + 3
+                        <= text_bounds.y0
+                        < text_bounds.y1
+                        <= bounds.y1 - 3
+                    )
+                    assert cell.get_text().get_fontsize() >= 10
         preview = tmp_path / f"forecast_summary_{language}_{model_count}.png"
         figure.savefig(preview, dpi=120, bbox_inches="tight")
         print(f"FORECAST_TABLE_PREVIEW={preview}")
@@ -1073,6 +1080,18 @@ def test_forecast_summary_configuration_labels_fit_their_cells(
     finally:
         for figure, _axis in figures:
             plt.close(figure)
+
+
+def _assert_compact_forecast_table_spacing(figure, axis, renderer):
+    table_bounds = axis.tables[0].get_window_extent(renderer)
+    title_bounds = figure._suptitle.get_window_extent(renderer)
+    caption = next(item for item in figure.texts if item is not figure._suptitle)
+    caption_bounds = caption.get_window_extent(renderer)
+    minimum_gap, maximum_gap = renderer.points_to_pixels(np.array([4, 16]))
+    assert minimum_gap <= title_bounds.y0 - table_bounds.y1 <= maximum_gap
+    assert minimum_gap <= table_bounds.y0 - caption_bounds.y1 <= maximum_gap
+    assert figure.bbox.contains(title_bounds.x0, title_bounds.y1)
+    assert figure.bbox.contains(caption_bounds.x1, caption_bounds.y0)
 
 
 def _forecast_summary_models(model_count, prediction_counts):
@@ -1103,12 +1122,62 @@ def _forecast_summary_models(model_count, prediction_counts):
     }
 
 
+def test_dense_horizon_plots_keep_all_points_with_readable_integer_ticks(tmp_path):
+    counts = tuple(range(1, 101))
+    models = _forecast_summary_models(4, counts)
+    figures = runtime_plotting.plot_prediction_horizon_comparison(
+        models, show=False, output_dir=tmp_path
+    )
+    try:
+        tables = [(figure, axis) for figure, axis in figures if axis.tables]
+        assert len(tables) == 4
+        for figure, axis in tables:
+            cells = axis.tables[0].get_celld()
+            assert len(cells) == 101 * 8
+            assert cells[1, 0].get_text().get_text() == "H=1"
+            assert cells[100, 0].get_text().get_text() == "H=100"
+            figure.canvas.draw()
+            renderer = figure.canvas.get_renderer()
+            _assert_compact_forecast_table_spacing(figure, axis, renderer)
+            for cell in cells.values():
+                bounds = cell.get_window_extent(renderer)
+                text_bounds = cell.get_text().get_window_extent(renderer)
+                assert bounds.y0 + 3 <= text_bounds.y0 < text_bounds.y1 <= bounds.y1 - 3
+        assert {path.name for path in tmp_path.glob("metrics_summary_*.png")} == {
+            "metrics_summary_imm.png",
+            "metrics_summary_bayesian_ctrv_smc.png",
+            "metrics_summary_bayesian_ctrv_vi_t_4.png",
+            "metrics_summary_bayesian_ctrv_mcmc_t_7.png",
+        }
+        for figure, axis in figures:
+            if axis.tables:
+                continue
+            for line in axis.lines[:4]:
+                np.testing.assert_array_equal(line.get_xdata(), counts)
+            ticks = axis.get_xticks()
+            assert len(ticks) <= 12
+            assert ticks[0] == 1 and ticks[-1] == 100
+            np.testing.assert_array_equal(ticks, np.floor(ticks))
+            figure.canvas.draw()
+            renderer = figure.canvas.get_renderer()
+            bounds = [
+                label.get_window_extent(renderer) for label in axis.get_xticklabels()
+            ]
+            assert all(
+                left.x1 + 3 <= right.x0
+                for left, right in zip(bounds, bounds[1:], strict=False)
+            )
+    finally:
+        for figure, _axis in figures:
+            plt.close(figure)
+
+
 @pytest.mark.parametrize("window_width", [1000, 1886])
 @pytest.mark.parametrize("screen_height", [1080, 3000])
 def test_forecast_table_keeps_readable_rows_in_a_short_tk_window(
     tmp_path, monkeypatch, window_width, screen_height
 ):
-    models = _forecast_summary_models(4, (1, 2, 3, 5, 7, 10))
+    models = _forecast_summary_models(2, tuple(range(1, 31)))
     figures = runtime_plotting.plot_prediction_horizon_comparison(models, show=False)
     try:
         figure, axis = figures[-1]
@@ -1172,7 +1241,7 @@ def test_forecast_table_scrolls_with_a_real_hidden_tk_canvas(monkeypatch):
 
     figures = []
     try:
-        models = _forecast_summary_models(4, (1, 2, 3, 5, 7, 10))
+        models = _forecast_summary_models(2, tuple(range(1, 31)))
         figures = runtime_plotting.plot_prediction_horizon_comparison(
             models, show=False
         )
