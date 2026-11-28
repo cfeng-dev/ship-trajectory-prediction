@@ -4,8 +4,9 @@ import bayestraj.validation.prediction_horizons as comparison
 from bayestraj.paths import project_path
 
 INPUT_DIR = project_path("results/forecast_evaluation")
-SHOW_POINTS = True
+SHOW_POINTS = False
 SHOW_SUMMARY_TABLE = False  # Show metric diagrams without comparison tables.
+HORIZON_X_AXIS = "seconds"  # "steps" or "seconds" (mean duration per H).
 METRIC_Y_SCALE = "linear"  # "linear" or "symlog".
 PLOT_LANGUAGE = "de"  # "de" or "en".
 
@@ -17,6 +18,7 @@ def main():
             INPUT_DIR,
             show_points=SHOW_POINTS,
             show_summary_table=SHOW_SUMMARY_TABLE,
+            horizon_x_axis=HORIZON_X_AXIS,
             metric_y_scale=METRIC_Y_SCALE,
             plot_language=PLOT_LANGUAGE,
         )

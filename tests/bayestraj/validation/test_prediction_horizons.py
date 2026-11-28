@@ -1030,6 +1030,113 @@ def test_horizon_plots_use_position_counts_and_keep_coverage_nominal_lines(
 
 
 @pytest.mark.parametrize("language", ["de", "en"])
+def test_horizon_time_axis_uses_measured_durations_without_changing_metrics(language):
+    models = _forecast_summary_models(2, (1, 2, 3))
+    for table in models.values():
+        table["mean_horizon_seconds"] = [0.5, 1.8, 3.2]
+    figures = runtime_plotting.plot_prediction_horizon_comparison(
+        models,
+        show=False,
+        show_summary_table=False,
+        horizon_x_axis="seconds",
+        plot_language=language,
+    )
+    try:
+        for (_figure, axis), metric in zip(
+            figures, runtime_plotting.PREDICTION_HORIZON_METRICS, strict=True
+        ):
+            assert axis.get_xlabel() == (
+                "Vorhersagehorizont [s]"
+                if language == "de"
+                else "Prediction horizon [s]"
+            )
+            for table, line in zip(models.values(), axis.lines[:2], strict=True):
+                np.testing.assert_allclose(line.get_xdata(), [0.5, 1.8, 3.2])
+                multiplier = 100 if metric.startswith("joint_coverage_") else 1
+                np.testing.assert_allclose(line.get_ydata(), table[metric] * multiplier)
+    finally:
+        for figure, _axis in figures:
+            plt.close(figure)
+
+
+@pytest.mark.parametrize("durations", [None, [0.5, np.nan, 3.2], [0.5, 0.0, 3.2]])
+def test_time_axis_rejects_missing_or_invalid_durations(durations):
+    models = _forecast_summary_models(2, (1, 2, 3))
+    if durations is not None:
+        for table in models.values():
+            table["mean_horizon_seconds"] = durations
+    with pytest.raises(ValueError, match="mean_horizon_seconds"):
+        runtime_plotting.plot_prediction_horizon_comparison(
+            models, show=False, horizon_x_axis="seconds"
+        )
+
+
+def test_horizon_axis_rejects_unknown_units():
+    with pytest.raises(ValueError, match="horizon_x_axis"):
+        runtime_plotting.plot_prediction_horizon_comparison(
+            _forecast_summary_models(2, (1, 2, 3)),
+            show=False,
+            horizon_x_axis="minutes",
+        )
+
+
+def test_dense_seconds_axis_does_not_overlap_ticks_near_round_endpoints():
+    models = _forecast_summary_models(2, tuple(range(1, 101)))
+    for table in models.values():
+        table["mean_horizon_seconds"] = np.arange(1, 101) * 3 + 0.001
+    figures = runtime_plotting.plot_prediction_horizon_comparison(
+        models, show=False, show_summary_table=False, horizon_x_axis="seconds"
+    )
+    try:
+        for figure, axis in figures:
+            assert len(axis.get_xticks()) <= 12
+            figure.canvas.draw()
+            renderer = figure.canvas.get_renderer()
+            bounds = [
+                label.get_window_extent(renderer) for label in axis.get_xticklabels()
+            ]
+            assert all(
+                left.x1 + 3 <= right.x0
+                for left, right in zip(bounds, bounds[1:], strict=False)
+            )
+            for line in axis.lines[:2]:
+                np.testing.assert_allclose(line.get_xdata()[[0, -1]], [3.001, 300.001])
+    finally:
+        for figure, _axis in figures:
+            plt.close(figure)
+
+
+def test_comparison_header_selects_seconds_for_the_complete_workflow(
+    tmp_path, monkeypatch
+):
+    module, _outputs, _calls = _run(tmp_path, monkeypatch)
+    script = runpy.run_path(ROOT / "scripts/model_comparison/compare_forcast_steps.py")
+    monkeypatch.setitem(script["main"].__globals__, "INPUT_DIR", tmp_path / "results")
+    monkeypatch.setitem(script["main"].__globals__, "HORIZON_X_AXIS", "seconds")
+    monkeypatch.setitem(script["main"].__globals__, "SHOW_SUMMARY_TABLE", False)
+    original_plot = module.runtime_plotting.plot_prediction_horizon_comparison
+    captured = []
+
+    def render(models, **options):
+        figures = original_plot(models, **{**options, "show": False})
+        captured.extend(figures)
+        return figures
+
+    monkeypatch.setattr(
+        module.runtime_plotting, "plot_prediction_horizon_comparison", render
+    )
+    try:
+        script["main"]()
+        assert len(captured) == 7
+        for _figure, axis in captured:
+            for line in axis.lines[:2]:
+                np.testing.assert_allclose(line.get_xdata(), [2.6, 5.4, 8.1])
+    finally:
+        for figure, _axis in captured:
+            plt.close(figure)
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
 @pytest.mark.parametrize("model_count", [2, 4])
 @pytest.mark.parametrize("prediction_counts", [(1, 2, 3), (1, 2, 3, 5, 7, 10)])
 def test_forecast_summary_configuration_labels_fit_their_cells(

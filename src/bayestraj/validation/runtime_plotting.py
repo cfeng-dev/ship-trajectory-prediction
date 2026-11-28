@@ -1182,16 +1182,30 @@ def plot_prediction_horizon_comparison(
     output_dir=None,
     show_points=True,
     show_summary_table=True,
+    horizon_x_axis="steps",
     metric_y_scale="linear",
     plot_language="de",
 ):
-    """Plot prefix metrics with sparse horizon ticks and one table per model."""
+    """Plot prefix metrics against position counts or mean horizon seconds."""
     if metric_y_scale not in {"linear", "symlog"}:
         raise ValueError("metric_y_scale must be 'linear' or 'symlog'.")
     if plot_language not in COMPARISON_PLOT_TEXT:
         raise ValueError("plot_language must be 'de' or 'en'.")
     if not models:
         raise ValueError("Select at least one model for horizon comparison.")
+    if horizon_x_axis not in {"steps", "seconds"}:
+        raise ValueError("horizon_x_axis must be 'steps' or 'seconds'.")
+    x_column = (
+        "prediction_count" if horizon_x_axis == "steps" else "mean_horizon_seconds"
+    )
+    plot_positions = []
+    for table in models.values():
+        if x_column not in table:
+            raise ValueError(f"{x_column} is required for the horizon X-axis.")
+        positions = table[x_column].to_numpy(dtype=float)
+        if not np.isfinite(positions).all() or (positions <= 0).any():
+            raise ValueError(f"{x_column} must contain finite positive horizon values.")
+        plot_positions.append(positions)
     text = COMPARISON_PLOT_TEXT[plot_language]
     title = (
         "Vergleich der Vorhersagehorizonte"
@@ -1203,6 +1217,12 @@ def plot_prediction_horizon_comparison(
         if plot_language == "de"
         else "Prediction horizon [future positions]"
     )
+    if horizon_x_axis == "seconds":
+        xlabel = (
+            "Vorhersagehorizont [s]"
+            if plot_language == "de"
+            else "Prediction horizon [s]"
+        )
     labels = [
         label.replace("Bayesian CTRV", text["bayesian_model"], 1) for label in models
     ]
@@ -1210,20 +1230,24 @@ def plot_prediction_horizon_comparison(
     layout_rect = (0, 0.08 if "\n" in configuration_note else 0.06, 1, 1)
     colors = _comparison_series_colors(list(models.values()))
     style = RUNTIME_PLOT_STYLE
-    counts = sorted(
-        {int(count) for table in models.values() for count in table["prediction_count"]}
-    )
-    ticks = counts
-    if len(counts) > 12:
-        candidates = MaxNLocator(nbins=10, integer=True).tick_values(
-            counts[0], counts[-1]
-        )
-        ticks = np.unique(
-            [
-                counts[0],
-                *candidates[(candidates > counts[0]) & (candidates < counts[-1])],
-                counts[-1],
-            ]
+    horizons = sorted(set(np.concatenate(plot_positions)))
+    ticks = horizons
+    if len(horizons) > 12:
+        candidates = MaxNLocator(
+            nbins=10, integer=horizon_x_axis == "steps"
+        ).tick_values(horizons[0], horizons[-1])
+        ticks = (
+            np.unique(
+                [
+                    horizons[0],
+                    *candidates[
+                        (candidates > horizons[0]) & (candidates < horizons[-1])
+                    ],
+                    horizons[-1],
+                ]
+            )
+            if horizon_x_axis == "steps"
+            else candidates
         )
     if output_dir is not None:
         output_dir = Path(output_dir)
@@ -1241,9 +1265,11 @@ def plot_prediction_horizon_comparison(
             positive = values[np.isfinite(values) & (values > 0)]
             threshold = float(np.percentile(positive, 10)) if positive.size else 1.0
             axis.set_yscale("symlog", linthresh=threshold)
-        for table, label, color in zip(models.values(), labels, colors, strict=True):
+        for table, positions, label, color in zip(
+            models.values(), plot_positions, labels, colors, strict=True
+        ):
             axis.plot(
-                table["prediction_count"],
+                positions,
                 table[metric] * (100 if coverage else 1),
                 label=label,
                 color=color,
