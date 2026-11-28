@@ -1,4 +1,4 @@
-"""Export Bayesian CTRV MCMC forecasts for configured numbers of future positions."""
+"""Stream Bayesian CTRV MCMC metrics for every configured forecast horizon."""
 
 import bayestraj.forecasting.bayesian_ctrv as ctrv_config
 import bayestraj.models.bayesian_ctrv as bayesian_model
@@ -6,8 +6,8 @@ import bayestraj.validation.prediction_horizons as evaluation
 from bayestraj.paths import project_path
 
 DATA_FILE = project_path("data/processed/BR24_imm_tracked_trajectory.csv")
-OUTPUT_DIR = project_path("results/forecast_evaluation")  # Forecast-step folders.
-PREDICTION_COUNTS = (1, 2, 3, 5, 7, 10)  # Number of future positions, not seconds.
+OUTPUT_DIR = project_path("results/forecast_evaluation")  # One metric CSV per method.
+PREDICTION_COUNTS = tuple(range(1, 101))  # Future positions; seconds are exported too.
 MAX_WINDOWS = None
 
 EXPERIMENT = ctrv_config.RollingExperimentConfig(
@@ -34,7 +34,7 @@ PRIORS = bayesian_model.BayesianCTRVPriors(
 
 
 def main(argv=None):
-    """Run MCMC once at the longest horizon and export each requested prefix."""
+    """Fit each origin once and immediately save all horizon metrics."""
     return evaluation.run_prediction_horizon_evaluation(
         data_file=DATA_FILE,
         output_dir=OUTPUT_DIR,
@@ -42,6 +42,7 @@ def main(argv=None):
         experiment=EXPERIMENT,
         priors=PRIORS,
         max_windows=MAX_WINDOWS,
+        compact=True,
         argv=argv,
     )
 

@@ -1,9 +1,10 @@
-"""Evaluate and compare forecast prefixes on identical complete origin cohorts."""
+"""Stream horizon metrics or compare legacy forecasts on shared origin cohorts."""
 
 import argparse
 import dataclasses
 import hashlib
 import json
+import os
 import re
 import uuid
 import warnings
@@ -21,6 +22,7 @@ import bayestraj.validation.bayesian_ctrv_workflow as bayesian_workflow
 import bayestraj.validation.cli as cli
 import bayestraj.validation.comparison as comparison
 import bayestraj.validation.imm_workflow as imm_workflow
+import bayestraj.validation.metrics as metrics
 import bayestraj.validation.rolling as rolling
 import bayestraj.validation.runtime_plotting as runtime_plotting
 
@@ -32,6 +34,154 @@ METHOD_LABELS = {
 }
 FORECAST_METADATA_FILENAME = "forecast_steps_metadata.json"
 FORECAST_SUMMARY_FILENAME = "forecast_steps_summary.csv"
+COMPACT_FORMAT = "forecast_metrics_v1"
+COMPACT_METRIC_COLUMNS = (
+    "inference_method",
+    "configured_observation_count",
+    "observation_count",
+    "window_index",
+    "forecast_origin_seconds",
+    "horizon_steps",
+    "horizon_seconds",
+    "point_estimate",
+    "ade_m",
+    "fde_m",
+    "rmse_m",
+    "energy_score_m",
+    "negative_log_predictive_density",
+    "student_t_negative_log_predictive_density",
+    "student_t_energy_score_m",
+    "joint_coverage_50",
+    "joint_coverage_90",
+    "fit_runtime_seconds",
+    "runtime_prediction_count",
+    "converged",
+    "mcmc_diagnostics_ok",
+    "mcmc_rhat_max",
+    "mcmc_divergences",
+)
+
+
+def _forecast_metric_rows(predictions, counts):
+    """Reduce one longest forecast to all requested prefix metrics in linear time."""
+    method = predictions["inference_method"].iloc[0]
+    table = _validated_predictions(predictions, method).sort_values("horizon_step")
+    maximum = max(counts)
+    if len(table) < maximum:
+        return pd.DataFrame(columns=COMPACT_METRIC_COLUMNS)
+    if (
+        table["window_index"].nunique() != 1
+        or len(table) != maximum
+        or not np.array_equal(table["horizon_step"], np.arange(1, maximum + 1))
+    ):
+        raise ValueError("Expected one complete maximum-horizon forecast.")
+    first = table.iloc[0]
+    rows = pd.DataFrame(index=np.arange(len(counts)), columns=COMPACT_METRIC_COLUMNS)
+    for field in (
+        "inference_method",
+        "observation_count",
+        "window_index",
+        "forecast_origin_seconds",
+        "point_estimate",
+        "fit_runtime_seconds",
+        "converged",
+        "mcmc_diagnostics_ok",
+        "mcmc_rhat_max",
+        "mcmc_divergences",
+    ):
+        rows[field] = first.get(field, np.nan)
+    rows["configured_observation_count"] = (
+        first.get("configured_observation_count", np.nan)
+        if method in {"vi", "mcmc"}
+        else np.nan
+    )
+    horizons = np.asarray(counts)
+    indices = horizons - 1
+    errors = table["position_error_m"].to_numpy(dtype=float)
+    rows["horizon_steps"] = horizons
+    rows["horizon_seconds"] = table["horizon_seconds"].to_numpy()[indices]
+    rows["runtime_prediction_count"] = maximum
+    rows["ade_m"] = np.cumsum(errors)[indices] / horizons
+    rows["fde_m"] = errors[indices]
+    rows["rmse_m"] = np.sqrt(np.cumsum(errors**2)[indices] / horizons)
+    for destination, source in (
+        ("energy_score_m", "energy_score_m"),
+        ("negative_log_predictive_density", "negative_log_predictive_density"),
+        (
+            "student_t_negative_log_predictive_density",
+            "student_t_negative_log_predictive_density",
+        ),
+        ("student_t_energy_score_m", "student_t_energy_score_m"),
+        ("joint_coverage_50", "joint_covered_50"),
+        ("joint_coverage_90", "joint_covered_90"),
+    ):
+        if source in table:
+            rows[destination] = (
+                np.cumsum(table[source].to_numpy(dtype=float))[indices] / horizons
+            )
+    return rows
+
+
+def _run_compact_evaluation(
+    workflow, options, *, method, directory, counts, observation_count, context
+):
+    """Flush one CSV batch after each fit; retain completed batches on interruption."""
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / _filename(method, observation_count)
+    data_file = Path(context["data_file"])
+    record = {
+        **context,
+        "format": COMPACT_FORMAT,
+        "inference_method": method,
+        "observation_count": observation_count,
+        "prediction_counts": list(counts),
+        "runtime_prediction_count": max(counts),
+        "forecast_run_id": uuid.uuid4().hex,
+        "point_estimate": "mean",
+        "student_t_degrees_of_freedom": metrics.STUDENT_T_DEGREES_OF_FREEDOM,
+        "data_sha256": hashlib.sha256(data_file.read_bytes()).hexdigest()
+        if data_file.is_file()
+        else None,
+        "status": "running",
+        "completed_forecast_count": 0,
+        "sha256": None,
+    }
+    with destination.open("w", encoding="utf-8", newline="") as stream:
+        stream.write(pd.DataFrame(columns=COMPACT_METRIC_COLUMNS).to_csv(index=False))
+        stream.flush()
+        _store_compact_record(directory, destination.name, record)
+
+        def save_forecast(table):
+            rows = _forecast_metric_rows(table, counts)
+            if rows.empty:
+                return
+            stream.write(rows.to_csv(index=False, header=False))
+            stream.flush()
+            record["completed_forecast_count"] += 1
+            _store_compact_record(directory, destination.name, record)
+
+        try:
+            workflow(
+                **options,
+                on_forecast=save_forecast,
+                retain_predictions=False,
+                complete_forecasts_only=True,
+            )
+            if not record["completed_forecast_count"]:
+                raise ValueError(
+                    "No complete forecasts remain for the maximum prediction count."
+                )
+        except BaseException:
+            record["status"] = "interrupted"
+            _store_compact_record(directory, destination.name, record)
+            raise
+    record["status"] = "complete"
+    record["sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
+    _store_compact_record(directory, destination.name, record)
+    print(
+        f"Saved {record['completed_forecast_count']} forecasts × {len(counts)} horizons: {destination}"
+    )
+    return (destination,)
 
 
 def _positive_integer(name, value):
@@ -115,6 +265,33 @@ def _write_metadata(directory, records):
         temporary.replace(path)
 
 
+def _store_compact_record(directory, filename, record):
+    """Merge only this run's record while other method processes are exporting."""
+    with (directory / ".forecast_steps_metadata.lock").open("a+b") as lock:
+        if lock.tell() == 0:
+            lock.write(b"\0")
+            lock.flush()
+        lock.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            records = _read_metadata(directory)
+            records[filename] = record.copy()
+            _write_metadata(directory, records)
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
 def run_prediction_horizon_evaluation(
     *,
     data_file,
@@ -127,6 +304,7 @@ def run_prediction_horizon_evaluation(
     vi_config=None,
     mcmc_config=None,
     fullrank_grad_samples=inference.DEFAULT_FULLRANK_GRAD_SAMPLES,
+    compact=False,
     argv=None,
 ):
     """Run one Bayesian CTRV configuration and export shorter forecast prefixes.
@@ -135,6 +313,7 @@ def run_prediction_horizon_evaluation(
     their existing model-specific schema. Runtime refers to the maximum-horizon
     evaluation, since shorter prefixes reuse its forecasts. Comparison scripts
     compute aggregate metrics and plots later without rerunning inference.
+    compact=True instead streams one metric CSV with all horizons after each fit.
     """
     parser = argparse.ArgumentParser(
         description=run_prediction_horizon_evaluation.__doc__
@@ -192,7 +371,7 @@ def run_prediction_horizon_evaluation(
         max_windows=arguments.max_windows,
         student_t_scores=arguments.student_t_scores,
     )
-    predictions, _summary = bayesian_workflow.run_bayesian_ctrv_evaluation(
+    workflow_options = dict(
         data_file=data_file,
         experiment=current,
         priors=priors,
@@ -202,6 +381,38 @@ def run_prediction_horizon_evaluation(
         credible_interval=credible_interval,
         options=options,
     )
+    context = {
+        "data_file": str(Path(data_file).resolve()),
+        "inference_seed": experiment.inference_seed,
+        "position_noise_std_m": experiment.position_noise_std_m,
+        "position_noise_seed": experiment.position_noise_seed,
+        "credible_interval": credible_interval,
+        "stride": stride,
+        "priors": dataclasses.asdict(priors),
+    }
+    if compact:
+        return _run_compact_evaluation(
+            bayesian_workflow.run_bayesian_ctrv_evaluation,
+            workflow_options,
+            method=method,
+            directory=directory,
+            counts=counts,
+            observation_count=observation_count,
+            context={
+                **context,
+                "vi_config": vi_config,
+                "mcmc_config": inference.create_default_mcmc_config()
+                if mcmc_config is None
+                else mcmc_config,
+                "smc_config": dataclasses.asdict(
+                    inference.create_default_ctrv_smc_config()
+                ),
+                "student_t_scores": options.student_t_scores,
+            },
+        )
+    predictions, _summary = bayesian_workflow.run_bayesian_ctrv_evaluation(
+        **workflow_options
+    )
     return _export_forecast_steps(
         predictions,
         method=method,
@@ -209,15 +420,7 @@ def run_prediction_horizon_evaluation(
         counts=counts,
         observation_count=observation_count,
         records=records,
-        context={
-            "data_file": str(Path(data_file).resolve()),
-            "inference_seed": experiment.inference_seed,
-            "position_noise_std_m": experiment.position_noise_std_m,
-            "position_noise_seed": experiment.position_noise_seed,
-            "credible_interval": credible_interval,
-            "stride": stride,
-            "priors": dataclasses.asdict(priors),
-        },
+        context=context,
     )
 
 
@@ -231,6 +434,7 @@ def run_imm_prediction_horizon_evaluation(
     forecast_seed=42,
     credible_interval=0.9,
     stride=1,
+    compact=False,
     argv=None,
 ):
     """Run the existing IMM tracker once and export every requested prefix."""
@@ -267,13 +471,33 @@ def run_imm_prediction_horizon_evaluation(
         show_plot=False,
         student_t_scores=arguments.student_t_scores,
     )
-    predictions, _summary = imm_workflow.run_imm_evaluation(
+    workflow_options = dict(
         data_file=data_file,
         imm_python=imm_python,
         options=options,
         credible_interval=credible_interval,
         forecast_seed=forecast_seed,
     )
+    context = {
+        "data_file": str(Path(data_file).resolve()),
+        "inference_seed": forecast_seed,
+        "position_noise_std_m": 0.0,
+        "position_noise_seed": None,
+        "credible_interval": credible_interval,
+        "stride": stride,
+        "priors": None,
+    }
+    if compact:
+        return _run_compact_evaluation(
+            imm_workflow.run_imm_evaluation,
+            workflow_options,
+            method="imm",
+            directory=directory,
+            counts=counts,
+            observation_count=options.observation_count,
+            context={**context, "student_t_scores": options.student_t_scores},
+        )
+    predictions, _summary = imm_workflow.run_imm_evaluation(**workflow_options)
     return _export_forecast_steps(
         predictions,
         method="imm",
@@ -281,15 +505,7 @@ def run_imm_prediction_horizon_evaluation(
         counts=counts,
         observation_count=options.observation_count,
         records=records,
-        context={
-            "data_file": str(Path(data_file).resolve()),
-            "inference_seed": forecast_seed,
-            "position_noise_std_m": 0.0,
-            "position_noise_seed": None,
-            "credible_interval": credible_interval,
-            "stride": stride,
-            "priors": None,
-        },
+        context=context,
     )
 
 
@@ -386,15 +602,256 @@ def _align_common_origins(tables):
     return aligned
 
 
-def read_prediction_horizon_evaluations(input_dir):
-    """Discover and compare CSVs in forecast_step_* folders, including manual runs.
+def _read_compact_metrics(path, record):
+    """Validate completed per-origin batches before aggregating their metrics."""
+    table = pd.read_csv(path, float_precision="round_trip")
+    required = set(COMPACT_METRIC_COLUMNS) - {
+        "student_t_negative_log_predictive_density",
+        "student_t_energy_score_m",
+        "converged",
+        "mcmc_diagnostics_ok",
+        "mcmc_rhat_max",
+        "mcmc_divergences",
+    }
+    missing = required.difference(table.columns)
+    if missing or table.empty:
+        raise ValueError(f"Empty compact metrics or missing columns: {sorted(missing)}")
+    if record is None or record.get("format") != COMPACT_FORMAT:
+        raise ValueError(
+            "Compact metrics require their forecast_steps_metadata.json record."
+        )
+    if (
+        record.get("status") == "complete"
+        and record.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest()
+    ):
+        raise ValueError("Forecast CSV no longer matches its metadata.")
+    method = record["inference_method"]
+    if method not in METHOD_LABELS or not table.inference_method.eq(method).all():
+        raise ValueError("Unsupported or inconsistent inference_method.")
+    count = _positive_integer("observation_count", record["observation_count"])
+    if path.name != _filename(method, count):
+        raise ValueError("CSV path disagrees with metadata.")
+    if (
+        method in {"vi", "mcmc"}
+        and not table.configured_observation_count.eq(count).all()
+    ):
+        raise ValueError("configured_observation_count disagrees with metadata.")
+    if not table.point_estimate.eq(record.get("point_estimate")).all():
+        raise ValueError("point_estimate disagrees with metadata.")
+    finite = (
+        "window_index",
+        "forecast_origin_seconds",
+        "horizon_steps",
+        "horizon_seconds",
+        "ade_m",
+        "fde_m",
+        "rmse_m",
+        "energy_score_m",
+        "negative_log_predictive_density",
+        "joint_coverage_50",
+        "joint_coverage_90",
+        "fit_runtime_seconds",
+        "runtime_prediction_count",
+    )
+    for field in finite:
+        table[field] = pd.to_numeric(table[field], errors="raise")
+        if not np.isfinite(table[field].to_numpy(dtype=float)).all():
+            raise ValueError(f"{field} must contain finite numbers.")
+    for field in ("window_index", "horizon_steps", "runtime_prediction_count"):
+        if not table[field].eq(np.floor(table[field])).all():
+            raise ValueError(f"{field} must contain integers.")
+        table[field] = table[field].astype(int)
+    counts = _prediction_counts(table.horizon_steps.unique())
+    if (
+        tuple(record["prediction_counts"]) != counts
+        or not table.runtime_prediction_count.eq(max(counts)).all()
+    ):
+        raise ValueError("Prediction counts disagree with metadata.")
+    if record.get("runtime_prediction_count") != max(counts):
+        raise ValueError("Runtime prediction count disagrees with metadata.")
+    if table.duplicated(["forecast_origin_seconds", "horizon_steps"]).any():
+        raise ValueError("Duplicate forecast origins and horizons.")
+    table = table.sort_values(["forecast_origin_seconds", "horizon_steps"]).reset_index(
+        drop=True
+    )
+    grouped = table.groupby("forecast_origin_seconds", sort=False)
+    if not grouped.size().eq(len(counts)).all():
+        raise ValueError("Each forecast origin must contain every requested horizon.")
+    if (
+        not grouped.window_index.nunique().eq(1).all()
+        or not table.groupby("window_index")
+        .forecast_origin_seconds.nunique()
+        .eq(1)
+        .all()
+        or not grouped.fit_runtime_seconds.nunique().eq(1).all()
+    ):
+        raise ValueError(
+            "Forecast identifiers and runtime must be constant within each origin."
+        )
+    if (table.horizon_seconds <= 0).any() or (
+        grouped.horizon_seconds.diff().dropna() <= 0
+    ).any():
+        raise ValueError("horizon_seconds must increase within each forecast origin.")
+    for field in ("ade_m", "fde_m", "rmse_m", "energy_score_m", "fit_runtime_seconds"):
+        if (table[field] < 0).any():
+            raise ValueError(f"{field} must be nonnegative.")
+    for field in ("joint_coverage_50", "joint_coverage_90"):
+        if not table[field].between(0, 1).all():
+            raise ValueError(f"{field} must lie between zero and one.")
+    for field in ("converged", "mcmc_diagnostics_ok"):
+        if (
+            field in table
+            and not table[field]
+            .dropna()
+            .map(lambda value: isinstance(value, (bool, np.bool_)))
+            .all()
+        ):
+            raise ValueError(f"{field} must contain boolean values.")
+    return table, method, count
 
-    Metadata is optional for manually added CSVs. Where available, it protects
+
+def _summarize_compact_metrics(table, method):
+    rows = []
+    for count, group in table.groupby("horizon_steps", sort=True):
+        runtime = group.fit_runtime_seconds
+        row = dict(
+            inference_method=method,
+            inference_mode="batch" if method in {"vi", "mcmc"} else "online",
+            prediction_count=int(count),
+            window_count=len(group),
+            forecast_count=int(count) * len(group),
+            mean_horizon_seconds=float(group.horizon_seconds.mean()),
+            min_horizon_seconds=float(group.horizon_seconds.min()),
+            max_horizon_seconds=float(group.horizon_seconds.max()),
+            ade_m=float(group.ade_m.mean()),
+            fde_m=float(group.fde_m.mean()),
+            rmse_m=float(np.sqrt(np.mean(group.rmse_m**2))),
+            mean_energy_score_m=float(group.energy_score_m.mean()),
+            mean_negative_log_predictive_density=float(
+                group.negative_log_predictive_density.mean()
+            ),
+            total_negative_log_predictive_density=float(
+                group.negative_log_predictive_density.sum() * count
+            ),
+            joint_coverage_50=float(group.joint_coverage_50.mean()),
+            joint_coverage_90=float(group.joint_coverage_90.mean()),
+            mean_fit_runtime_seconds=float(runtime.mean()),
+            median_fit_runtime_seconds=float(runtime.median()),
+            total_computation_time_seconds=float(runtime.sum()),
+            runtime_prediction_count=int(group.runtime_prediction_count.iloc[0]),
+        )
+        for field in (
+            "student_t_negative_log_predictive_density",
+            "student_t_energy_score_m",
+        ):
+            if field in group:
+                row[f"mean_{field}"] = float(group[field].mean())
+        for field, destination in (
+            ("converged", "vi_convergence_rate"),
+            ("mcmc_diagnostics_ok", "mcmc_diagnostics_pass_rate"),
+        ):
+            row[destination] = (
+                float(group[field].dropna().mean())
+                if field in group and group[field].notna().any()
+                else np.nan
+            )
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _read_compact_evaluations(directory, paths, records):
+    tables, configurations, ordering, active = {}, {}, {}, {}
+    for path in paths:
+        try:
+            record = records.get(path.name)
+            table, method, count = _read_compact_metrics(path, record)
+            label = METHOD_LABELS[method]
+            if method in {"vi", "mcmc"}:
+                label = label[:-1] + f", T={count})"
+            if label in tables:
+                raise ValueError("Duplicate model configuration.")
+        except (KeyError, TypeError, ValueError, OSError) as error:
+            raise ValueError(f"{path.name}: {error}") from error
+        tables[label], active[label] = table, record
+        configurations[label] = tuple(sorted(table.horizon_steps.unique()))
+        ordering[label] = (tuple(METHOD_LABELS).index(method), count)
+    if len(set(configurations.values())) != 1:
+        raise ValueError("Each model must contain the same prediction counts.")
+    for field in (
+        "data_file",
+        "data_sha256",
+        "position_noise_std_m",
+        "credible_interval",
+        "stride",
+        "point_estimate",
+        "runtime_prediction_count",
+        "inference_seed",
+        "position_noise_seed",
+        "priors",
+    ):
+        relevant = [
+            record
+            for record in active.values()
+            if field not in {"inference_seed", "position_noise_seed", "priors"}
+            or record["inference_method"] != "imm"
+        ]
+        if (
+            len({json.dumps(record.get(field), sort_keys=True) for record in relevant})
+            > 1
+        ):
+            raise ValueError(
+                f"Incompatible metadata {field} across prediction horizons."
+            )
+    common = None
+    for table in tables.values():
+        origins = table.forecast_origin_seconds.unique()
+        common = origins if common is None else np.intersect1d(common, origins)
+    if common.size == 0:
+        raise ValueError("The forecast-step CSVs have no common forecast origins.")
+    omitted = {
+        label: table.forecast_origin_seconds.nunique() - len(common)
+        for label, table in tables.items()
+    }
+    if any(omitted.values()):
+        warnings.warn(
+            f"Comparing {len(common)} common origins; omitted unmatched origins: {omitted}",
+            UserWarning,
+            stacklevel=2,
+        )
+    reference = None
+    models = {}
+    for label in sorted(tables, key=ordering.__getitem__):
+        table = tables[label].loc[tables[label].forecast_origin_seconds.isin(common)]
+        seconds = table.horizon_seconds.to_numpy()
+        if reference is not None and not np.allclose(
+            reference, seconds, atol=1e-6, rtol=0
+        ):
+            raise ValueError(
+                "Models require matching horizon_seconds at shared origins."
+            )
+        reference = seconds
+        models[label] = _summarize_compact_metrics(
+            table, active[label]["inference_method"]
+        )
+    return models
+
+
+def read_prediction_horizon_evaluations(input_dir):
+    """Compare compact metric CSVs, falling back to legacy forecast_step_* folders.
+
+    Metadata is optional for manually added legacy CSVs. Where available, it protects
     exported prefixes against modification and mixed generations. Every model
     must provide the same forecast steps; metrics use their shared origins.
     """
     directory = Path(input_dir)
     records = _read_metadata(directory)
+    compact_paths = sorted(
+        path
+        for path in directory.glob("*.csv")
+        if re.fullmatch(r"imm|bayesian_ctrv_(?:smc|vi_\d+|mcmc_\d+)", path.stem)
+    )
+    if compact_paths:
+        return _read_compact_evaluations(directory, compact_paths, records)
     tables, tracked, grouped, configurations, ordering, generations = (
         {},
         {},

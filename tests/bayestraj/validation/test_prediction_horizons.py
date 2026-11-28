@@ -83,6 +83,256 @@ def _predictions(method, observation_count=10):
     return pd.DataFrame(rows)
 
 
+def test_compact_metrics_preserve_real_horizons_and_prefix_definitions():
+    points = _predictions("vi", 7).query("window_index == 0")
+    rows = _module()._forecast_metric_rows(points, (1, 2, 3))
+    assert rows["horizon_steps"].tolist() == [1, 2, 3]
+    assert rows["horizon_seconds"].tolist() == [2.6, 5.4, 8.1]
+    np.testing.assert_allclose(rows["ade_m"], [1, 1.5, 2])
+    np.testing.assert_allclose(rows["fde_m"], [1, 2, 3])
+    np.testing.assert_allclose(rows["rmse_m"], np.sqrt([1, 2.5, 14 / 3]))
+    np.testing.assert_allclose(rows["energy_score_m"], [0.5, 0.75, 1])
+    np.testing.assert_allclose(rows["negative_log_predictive_density"], [2, 2.5, 3])
+    np.testing.assert_allclose(rows["joint_coverage_50"], [1, 0.5, 1 / 3])
+    np.testing.assert_allclose(rows["joint_coverage_90"], 1)
+    assert rows["fit_runtime_seconds"].eq(0.1).all()
+    assert rows["runtime_prediction_count"].eq(3).all()
+    assert "x_actual" not in rows and "x_mean" not in rows
+
+
+def _run_compact(tmp_path, monkeypatch, method, *, fail=False):
+    module = _module()
+    directory = tmp_path / "results"
+    data_file = tmp_path / "trajectory.csv"
+    data_file.write_text("time,x,y\n0,0,0\n1,1,0\n", encoding="utf-8")
+    filename = module._filename(method, 7)
+    points = _predictions(method, 7)
+    points["model_variant"] = "imm" if method == "imm" else "bayesian"
+    calls = []
+
+    def evaluate(**kwargs):
+        calls.append(kwargs)
+        assert kwargs["retain_predictions"] is False
+        assert kwargs["complete_forecasts_only"] is True
+        assert kwargs["options"].prediction_count == 3
+        for index in (0, 1):
+            if index:
+                saved = pd.read_csv(directory / filename)
+                assert saved["horizon_steps"].tolist() == [1, 2, 3]
+                assert saved["window_index"].eq(0).all()
+                if fail:
+                    raise RuntimeError("next fit failed")
+            kwargs["on_forecast"](points.query("window_index == @index").copy())
+        return pd.DataFrame(), None
+
+    workflow = module.imm_workflow if method == "imm" else module.bayesian_workflow
+    function = (
+        "run_imm_evaluation" if method == "imm" else "run_bayesian_ctrv_evaluation"
+    )
+    monkeypatch.setattr(workflow, function, evaluate)
+    common = dict(
+        data_file=data_file,
+        output_dir=directory,
+        prediction_counts=(1, 2, 3),
+        compact=True,
+        argv=[],
+    )
+
+    def run():
+        if method == "imm":
+            return module.run_imm_prediction_horizon_evaluation(
+                imm_python=tmp_path / "backend.py", **common
+            )
+        return module.run_prediction_horizon_evaluation(
+            experiment=dataclasses.replace(
+                _experiment(), inference_method=method, observation_count=7
+            ),
+            priors=BayesianCTRVPriors(),
+            **common,
+        )
+
+    if fail:
+        with pytest.raises(RuntimeError, match="next fit failed"):
+            run()
+    else:
+        assert run() == (directory / filename,)
+    return module, directory / filename, calls
+
+
+@pytest.mark.parametrize("method", ["imm", "smc", "vi", "mcmc"])
+@pytest.mark.parametrize("fail", [False, True])
+def test_compact_csv_is_available_after_each_forecast_even_when_next_fit_fails(
+    tmp_path, monkeypatch, method, fail
+):
+    module, path, calls = _run_compact(tmp_path, monkeypatch, method, fail=fail)
+    saved = pd.read_csv(path)
+    assert len(calls) == 1
+    assert len(saved) == (3 if fail else 6)
+    assert saved["inference_method"].eq(method).all()
+    assert saved["horizon_seconds"].tolist() == [2.6, 5.4, 8.1] * (1 if fail else 2)
+    assert not list(path.parent.glob("forecast_step_*"))
+    record = module._read_metadata(path.parent)[path.name]
+    assert record["status"] == ("interrupted" if fail else "complete")
+    assert record["completed_forecast_count"] == (1 if fail else 2)
+
+
+def test_compact_comparison_matches_point_exports_and_uses_four_files(
+    tmp_path, monkeypatch
+):
+    module = _module()
+    for method in ("imm", "smc", "vi", "mcmc"):
+        _run_compact(tmp_path, monkeypatch, method)
+    directory = tmp_path / "results"
+    models = module.read_prediction_horizon_evaluations(directory)
+    assert list(models) == [
+        "IMM",
+        "Bayesian CTRV (SMC)",
+        "Bayesian CTRV (VI, T=7)",
+        "Bayesian CTRV (MCMC, T=7)",
+    ]
+    assert len(list(directory.glob("*.csv"))) == 4
+    for method, table in zip(
+        ("imm", "smc", "vi", "mcmc"), models.values(), strict=True
+    ):
+        points = _predictions(method, 7).query("window_index < 2")
+        for count in (1, 2, 3):
+            prefix = points.loc[points.horizon_step <= count]
+            result = table.loc[table.prediction_count == count].iloc[0]
+            assert result.ade_m == pytest.approx(prefix.position_error_m.mean())
+            assert result.rmse_m == pytest.approx(
+                np.sqrt(np.mean(prefix.position_error_m**2))
+            )
+            assert result.fde_m == pytest.approx(
+                prefix.groupby("window_index").tail(1).position_error_m.mean()
+            )
+            assert result.mean_horizon_seconds == pytest.approx(
+                [2.6, 5.4, 8.1][count - 1]
+            )
+            assert result.window_count == 2 and result.forecast_count == 2 * count
+    compared = module.run_prediction_horizon_comparison(
+        directory, show=False, show_summary_table=False, output_dir=tmp_path / "figures"
+    )
+    assert list(compared) == list(models)
+    assert (directory / module.FORECAST_SUMMARY_FILENAME).is_file()
+    assert list((tmp_path / "figures").glob("*.png"))
+
+
+@pytest.mark.parametrize("maximum", [3, 100])
+def test_real_smc_streaming_evaluation_keeps_only_complete_horizons(tmp_path, maximum):
+    module = _module()
+    data_file = tmp_path / "trajectory.csv"
+    length = maximum + 3
+    times = np.r_[0, np.cumsum(np.resize([2.6, 2.7, 2.6], length - 1))]
+    pd.DataFrame({"time": times, "x": np.arange(length), "y": np.zeros(length)}).to_csv(
+        data_file, index=False
+    )
+    outputs = module.run_prediction_horizon_evaluation(
+        data_file=data_file,
+        output_dir=tmp_path / "results",
+        prediction_counts=tuple(range(1, maximum + 1)),
+        experiment=_experiment(),
+        priors=BayesianCTRVPriors(),
+        compact=True,
+        argv=["--no-student-t-scores"],
+    )
+    saved = pd.read_csv(outputs[0])
+    assert len(saved) == 2 * maximum
+    np.testing.assert_allclose(saved.forecast_origin_seconds.unique(), [2.6, 5.3])
+    np.testing.assert_allclose(
+        saved.horizon_seconds,
+        np.r_[times[2 : maximum + 2] - times[1], times[3 : maximum + 3] - times[2]],
+    )
+    assert saved.groupby("window_index").size().tolist() == [maximum, maximum]
+    summary = module.read_prediction_horizon_evaluations(tmp_path / "results")[
+        "Bayesian CTRV (SMC)"
+    ]
+    assert summary.iloc[0].mean_horizon_seconds == pytest.approx(2.65)
+    assert summary.iloc[0].min_horizon_seconds == pytest.approx(2.6)
+    assert summary.iloc[0].max_horizon_seconds == pytest.approx(2.7)
+
+
+def test_compact_metrics_evaluate_one_hundred_horizons_from_one_forecast():
+    points = pd.concat(
+        [_predictions("vi", 7).query("window_index == 0").iloc[:1]] * 100,
+        ignore_index=True,
+    )
+    points["horizon_step"] = np.arange(1, 101)
+    points["horizon_seconds"] = np.cumsum(np.tile([2.6, 2.7], 50))
+    points["prediction_count"] = 100
+    points["position_error_m"] = np.arange(1, 101, dtype=float)
+    points["x_mean"] = points["x_actual"] + points["position_error_m"]
+    points["x_median"] = points["x_mean"]
+    rows = _module()._forecast_metric_rows(points, tuple(range(1, 101)))
+    assert len(rows) == 100
+    assert rows.horizon_steps.tolist() == list(range(1, 101))
+    assert rows.iloc[-1].ade_m == 50.5
+    assert rows.iloc[-1].fde_m == 100
+    assert rows.iloc[-1].horizon_seconds == pytest.approx(265)
+    assert rows.iloc[-1].rmse_m == pytest.approx(
+        np.sqrt(np.mean(np.arange(1, 101) ** 2))
+    )
+
+
+def test_compact_comparison_ignores_legacy_folders_and_checks_integrity(
+    tmp_path, monkeypatch
+):
+    module, path, _ = _run_compact(tmp_path, monkeypatch, "vi")
+    folder = path.parent / "forecast_step_01"
+    folder.mkdir()
+    (folder / "old.csv").write_text("invalid legacy file", encoding="utf-8")
+    models = module.read_prediction_horizon_evaluations(path.parent)
+    assert list(models) == ["Bayesian CTRV (VI, T=7)"]
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("2.6", "2.5"), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="metadata"):
+        module.read_prediction_horizon_evaluations(path.parent)
+
+
+def test_interleaved_methods_preserve_each_others_metadata(tmp_path, monkeypatch):
+    module = _module()
+    data_file = tmp_path / "trajectory.csv"
+    data_file.write_text("time,x,y\n0,0,0\n1,1,0\n", encoding="utf-8")
+
+    def evaluate(**kwargs):
+        points = _predictions("mcmc", 7)
+        kwargs["on_forecast"](points.query("window_index == 0"))
+        _run_compact(tmp_path, monkeypatch, "vi")
+        kwargs["on_forecast"](points.query("window_index == 1"))
+        return pd.DataFrame(), None
+
+    monkeypatch.setattr(
+        module.bayesian_workflow, "run_bayesian_ctrv_evaluation", evaluate
+    )
+    module.run_prediction_horizon_evaluation(
+        data_file=data_file,
+        output_dir=tmp_path / "results",
+        prediction_counts=(1, 2, 3),
+        experiment=dataclasses.replace(
+            _experiment(), inference_method="mcmc", observation_count=7
+        ),
+        priors=BayesianCTRVPriors(),
+        compact=True,
+        argv=[],
+    )
+    records = module._read_metadata(tmp_path / "results")
+    assert records["bayesian_ctrv_vi_07.csv"]["status"] == "complete"
+    assert records["bayesian_ctrv_mcmc_07.csv"]["status"] == "complete"
+    assert all(record["completed_forecast_count"] == 2 for record in records.values())
+
+
+def test_compact_comparison_aligns_interrupted_and_complete_runs(tmp_path, monkeypatch):
+    module, _, _ = _run_compact(tmp_path, monkeypatch, "vi", fail=True)
+    _run_compact(tmp_path, monkeypatch, "mcmc")
+    with pytest.warns(UserWarning, match="common.*origins"):
+        models = module.read_prediction_horizon_evaluations(tmp_path / "results")
+    assert len(models) == 2
+    for table in models.values():
+        assert table.window_count.eq(1).all()
+        assert table.forecast_count.tolist() == [1, 2, 3]
+        np.testing.assert_allclose(table.ade_m, [1, 1.5, 2])
+
+
 def _run(tmp_path, monkeypatch, **overrides):
     module = _module()
     calls = []
@@ -632,7 +882,7 @@ def test_forecast_table_scrolls_with_a_real_hidden_tk_canvas(monkeypatch):
             plt.close(figure)
 
 
-@pytest.mark.parametrize("method,count", [("vi", 4), ("mcmc", 7), ("smc", 10)])
+@pytest.mark.parametrize("method,count", [("vi", 7), ("mcmc", 7), ("smc", 7)])
 def test_scripts_keep_settings_in_headers_and_delegate_to_shared_workflows(
     tmp_path, monkeypatch, method, count
 ):
@@ -649,8 +899,9 @@ def test_scripts_keep_settings_in_headers_and_delegate_to_shared_workflows(
     assert evaluation["OUTPUT_DIR"] == ROOT / "results/forecast_evaluation"
     monkeypatch.setitem(evaluation["main"].__globals__, "OUTPUT_DIR", tmp_path)
     evaluation["main"]([])
-    assert evaluation["PREDICTION_COUNTS"] == (1, 2, 3, 5, 7, 10)
-    assert calls[0]["prediction_counts"] == (1, 2, 3, 5, 7, 10)
+    assert evaluation["PREDICTION_COUNTS"] == tuple(range(1, 101))
+    assert calls[0]["prediction_counts"] == tuple(range(1, 101))
+    assert calls[0]["compact"] is True
     assert calls[0]["output_dir"] == tmp_path
     assert calls[0]["experiment"].inference_method == method
     assert calls[0]["experiment"].observation_count == count
@@ -790,7 +1041,8 @@ def test_imm_script_keeps_header_settings_and_delegates_to_shared_workflow(
     assert script["OUTPUT_DIR"] == ROOT / "results/forecast_evaluation"
     monkeypatch.setitem(script["main"].__globals__, "OUTPUT_DIR", tmp_path)
     script["main"]([])
-    assert script["PREDICTION_COUNTS"] == (1, 2, 3, 5, 7, 10)
+    assert script["PREDICTION_COUNTS"] == tuple(range(1, 101))
+    assert calls[0]["compact"] is True
     assert calls[0]["output_dir"] == tmp_path
     assert calls[0]["imm_python"] == ROOT / "external/IMM/br24_imm.py"
     assert calls[0]["forecast_seed"] == 42

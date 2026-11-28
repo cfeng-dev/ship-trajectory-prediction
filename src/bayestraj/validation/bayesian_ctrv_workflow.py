@@ -54,12 +54,19 @@ def run_bayesian_ctrv_evaluation(
     options: validation_cli.BayesianCTRVEvaluationOptions,
     selected_window_indices=None,
     association_records=None,
+    on_forecast=None,
+    retain_predictions=True,
+    complete_forecasts_only=False,
 ):
     """Evaluate forecasts and optionally collect consumed BR24 association rows.
 
     association_records receives raw fixes and explicit misses without changing
     the two-value return contract or processing additional radar cycles.
+    on_forecast receives each scored window immediately. Streaming callers can
+    disable retention; the return value is then an empty table and no summary.
     """
+    if not retain_predictions and on_forecast is None:
+        raise ValueError("Streaming evaluation requires on_forecast.")
     vi_config, mcmc_config, smc_config = _resolve_inference_configs(
         vi_config,
         mcmc_config,
@@ -103,6 +110,9 @@ def run_bayesian_ctrv_evaluation(
             max_windows=options.max_windows,
             selected_window_indices=selected_window_indices,
             association_records=association_records,
+            on_forecast=on_forecast,
+            retain_predictions=retain_predictions,
+            complete_forecasts_only=complete_forecasts_only,
         )
     return _run_evaluation(
         data_file=data_file,
@@ -118,6 +128,9 @@ def run_bayesian_ctrv_evaluation(
         require_converged=options.require_converged,
         max_windows=options.max_windows,
         selected_window_indices=selected_window_indices,
+        on_forecast=on_forecast,
+        retain_predictions=retain_predictions,
+        complete_forecasts_only=complete_forecasts_only,
     )
 
 
@@ -136,6 +149,9 @@ def _run_evaluation(
     require_converged,
     max_windows,
     selected_window_indices,
+    on_forecast=None,
+    retain_predictions=True,
+    complete_forecasts_only=False,
 ):
     """Run one configured rolling evaluation."""
     inference_mode, inference_method, window_mode = (
@@ -170,6 +186,14 @@ def _run_evaluation(
         stride=experiment.stride,
         window_mode=window_mode,
     )
+    if complete_forecasts_only:
+        windows = [
+            w for w in windows if w.prediction_count == experiment.prediction_count
+        ]
+        if not windows:
+            raise ValueError(
+                "No complete forecasts remain for the maximum prediction count."
+            )
     windows = _select_window_specs(windows, selected_window_indices)
     if max_windows is not None:
         if isinstance(max_windows, bool) or max_windows < 1:
@@ -395,12 +419,17 @@ def _run_evaluation(
             position_noise_seed=experiment.position_noise_seed,
         )
         table["fit_runtime_seconds"] = fit_runtime_seconds
-        prediction_tables.append(table)
+        if on_forecast is not None:
+            on_forecast(table)
+        if retain_predictions:
+            prediction_tables.append(table)
         print(
             f"{_window_metric_summary(evaluation)}, "
             f"runtime={fit_runtime_seconds:.3f} s, {inference_status}"
         )
 
+    if not retain_predictions:
+        return pd.DataFrame(), None
     predictions = pd.concat(prediction_tables, ignore_index=True)
     summary = rolling_validation.summarize_rolling_predictions(
         predictions,
@@ -424,6 +453,9 @@ def _run_br24_radar_evaluation(
     max_windows,
     selected_window_indices,
     association_records=None,
+    on_forecast=None,
+    retain_predictions=True,
+    complete_forecasts_only=False,
 ):
     """Evaluate raw-radar tracking or a fixed sequence of associated BR24 fixes."""
     inference_mode, inference_method, _ = (
@@ -466,6 +498,14 @@ def _run_br24_radar_evaluation(
         prediction_count=experiment.prediction_count,
         stride=experiment.stride,
     )
+    if complete_forecasts_only:
+        windows = [
+            w for w in windows if w.prediction_count == experiment.prediction_count
+        ]
+        if not windows:
+            raise ValueError(
+                "No complete forecasts remain for the maximum prediction count."
+            )
     windows = _select_window_specs(windows, selected_window_indices)
     if max_windows is not None:
         if isinstance(max_windows, bool) or max_windows < 1:
@@ -614,7 +654,10 @@ def _run_br24_radar_evaluation(
             position_noise_seed=experiment.position_noise_seed,
         )
         table["fit_runtime_seconds"] = fit_runtime_seconds
-        prediction_tables.append(table)
+        if on_forecast is not None:
+            on_forecast(table)
+        if retain_predictions:
+            prediction_tables.append(table)
         print(
             f"{_window_metric_summary(evaluation)}, "
             f"runtime={fit_runtime_seconds:.3f} s, "
@@ -623,6 +666,8 @@ def _run_br24_radar_evaluation(
             f"status={diagnostics['radar_fit_status']}"
         )
 
+    if not retain_predictions:
+        return pd.DataFrame(), None
     predictions = pd.concat(prediction_tables, ignore_index=True)
     summary = rolling_validation.summarize_rolling_predictions(
         predictions,

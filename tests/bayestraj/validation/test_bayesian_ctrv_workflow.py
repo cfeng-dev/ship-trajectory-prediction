@@ -102,8 +102,9 @@ def test_processed_evaluation_input_keeps_local_positions_and_numeric_time(tmp_p
 
 
 @pytest.mark.parametrize("method", ["smc", "vi", "mcmc"])
+@pytest.mark.parametrize("stream", [False, True, "complete"])
 def test_associated_evaluation_scores_reference_without_association_or_label_leakage(
-    tmp_path, monkeypatch, method
+    tmp_path, monkeypatch, method, stream
 ):
     from bayestraj.inference import br24_radar_tracker
     from bayestraj.inference.particle_utils import SequentialCTRVFit
@@ -163,22 +164,38 @@ def test_associated_evaluation_scores_reference_without_association_or_label_lea
 
     def evaluate():
         data.to_csv(path, index=False)
-        return _run_br24_evaluation(
+        batches = []
+        predictions, summary = _run_br24_evaluation(
             path,
             inference_method=method,
             prediction_count=2,
             max_windows=2,
-        )[0]
+            on_forecast=batches.append if stream else None,
+            retain_predictions=not stream,
+            complete_forecasts_only=stream == "complete",
+        )
+        if stream:
+            assert predictions.empty and summary is None
+            assert [len(batch) for batch in batches] == (
+                [2] if stream == "complete" else [2, 1]
+            )
+            return pd.concat(batches, ignore_index=True)
+        return predictions
 
     before = evaluate()
     assert "forecast_origin_time" not in before
     data["ground_truth_x"] += 1000.0
     after = evaluate()
-    np.testing.assert_array_equal(before["x_actual"], [26.0, 28.0, 28.0])
+    expected_rows = 2 if stream == "complete" else 3
     np.testing.assert_array_equal(
-        before["forecast_origin_seconds"], [49075.8, 49075.8, 49081.0]
+        before["x_actual"], [26.0, 28.0, 28.0][:expected_rows]
     )
-    np.testing.assert_allclose(before["horizon_seconds"], [5.2, 8.3, 3.1])
+    np.testing.assert_array_equal(
+        before["forecast_origin_seconds"], [49075.8, 49075.8, 49081.0][:expected_rows]
+    )
+    np.testing.assert_allclose(
+        before["horizon_seconds"], [5.2, 8.3, 3.1][:expected_rows]
+    )
     np.testing.assert_array_equal(
         before[["x_median", "y_median"]], after[["x_median", "y_median"]]
     )
@@ -317,6 +334,7 @@ def _run_br24_evaluation(
     max_windows=None,
     prediction_count=1,
     association_records=None,
+    **workflow_options,
 ):
     experiment = forecasting.RollingExperimentConfig(
         observation_count=10,
@@ -352,6 +370,7 @@ def _run_br24_evaluation(
         credible_interval=0.9,
         options=options,
         association_records=association_records,
+        **workflow_options,
     )
 
 
@@ -958,7 +977,11 @@ def test_br24_evaluation_dispatches_the_selected_radar_method(
     predictions, summary = _run_br24_evaluation(input_csv, inference_method=method)
 
     assert configured[0]["inference_method"] == method
-    assert configured[0]["observation_count"] == 10
+    assert configured[0]["observation_count"] == (
+        workflow.inference.DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT
+        if method == "smc"
+        else 10
+    )
     assert configured[0]["vi_config"]["algorithm"] == "meanfield"
     assert summary.inference_method == method
     assert set(predictions["inference_method"]) == {method}

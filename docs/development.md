@@ -73,6 +73,45 @@ The built-in **Help** window describes analysis setup, plot options, and
 keyboard shortcuts. The optional local IMM implementation at
 `external/IMM/br24_imm.py` and a BR24 tracking CSV are required for analysis.
 
+## Forecast-Horizon Evaluation
+
+The four entrypoints in `scripts/forecast_evaluation/` evaluate H = 1 through
+100 by default. H counts future positions, not seconds. Each forecast origin is
+fitted or updated once, followed by a forecast up to the longest requested H.
+The scripts compute cumulative metrics for its shorter prefixes and flush them
+to CSV before advancing to the next origin. Only origins with a complete longest
+forecast are evaluated, so every H uses the same cohort.
+
+Run the methods separately, for example:
+
+```bash
+uv run python scripts/forecast_evaluation/evaluate_vi_forcast_steps.py
+uv run python scripts/forecast_evaluation/evaluate_mcmc_forcast_steps.py
+uv run python scripts/forecast_evaluation/evaluate_smc_forcast_steps.py
+uv run python scripts/forecast_evaluation/evaluate_imm_forcast_steps.py
+uv run python scripts/model_comparison/compare_forcast_steps.py
+```
+
+Results are stored directly in `results/forecast_evaluation/`: `imm.csv`,
+`bayesian_ctrv_smc.csv`, `bayesian_ctrv_vi_07.csv`, and
+`bayesian_ctrv_mcmc_07.csv`. VI and MCMC use T = 7 by default; the shared source
+and Predictor window defaults also use 7. Header settings and CLI overrides
+remain available.
+
+Each CSV has one row per forecast origin and H, including `horizon_steps`, the
+actual elapsed `horizon_seconds`, ADE/FDE/RMSE, Gaussian and optional Student-t
+scores, per-position 50%/90% coverage fractions, and fit diagnostics. Runtime
+refers to fitting/updating plus the longest forecast and is repeated across H;
+it must not be summed across those repeated rows. Settings, completed-origin
+counts, input hashes and completion status are recorded in
+`forecast_steps_metadata.json`. Completed batches remain available if a later
+fit fails; rerunning an entrypoint starts a new evaluation rather than resuming.
+
+The comparison script creates `forecast_steps_summary.csv` and plots from these
+metrics, including mean/minimum/maximum elapsed seconds per H. It still supports
+legacy `forecast_step_*` folders when no compact CSVs are present. Other model
+evaluation scripts retain their detailed forecast CSV format.
+
 ## Code Quality and Tests
 
 GitHub Actions runs the tests on Python 3.10, 3.12, and 3.14 for every push and

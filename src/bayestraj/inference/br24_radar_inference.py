@@ -17,6 +17,7 @@ import pandas as pd
 
 from bayestraj import numeric_validation
 from bayestraj.inference import cmdstan, ctrv_cmdstan, particle_utils
+from bayestraj.inference.configuration import DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT
 from bayestraj.inference.ctrv_smc import (
     SequentialMonteCarloCTRVConfig,
     SequentialMonteCarloCTRVFilter,
@@ -268,7 +269,7 @@ class BR24BatchAdapter:
         *,
         inference_method: str,
         priors: BayesianCTRVPriors,
-        observation_count: int = 10,
+        observation_count: int = DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT,
         vi_config: Mapping[str, Any] | None = None,
         mcmc_config: Mapping[str, Any] | None = None,
         seed: int = 42,

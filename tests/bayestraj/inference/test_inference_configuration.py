@@ -176,8 +176,26 @@ def test_ctrv_rolling_observation_count_defaults_to_source_owned_value():
         inference_seed=42,
     )
 
-    assert inference.DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT == 10
-    assert config.observation_count == 10
+    assert inference.DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT == 7
+    assert config.observation_count == 7
+
+
+def test_radar_batch_entrypoints_default_to_seven_observations():
+    from inspect import signature
+
+    from bayestraj.inference.br24_radar_inference import BR24BatchAdapter
+    from bayestraj.inference.br24_radar_tracker import (
+        BR24BayesianRadarTracker,
+        track_br24_csv,
+    )
+
+    for function in (
+        BR24BatchAdapter.initialize,
+        BR24BayesianRadarTracker.initialize,
+        BR24BayesianRadarTracker.initialize_position,
+        track_br24_csv,
+    ):
+        assert signature(function).parameters["observation_count"].default == 7
 
 
 def test_ctrv_rolling_configuration_uses_processed_trajectory_contract():
@@ -462,7 +480,7 @@ def test_ctrv_rolling_cli_observations_override_source_owned_default():
         argv=["--observations", "12"],
     )
 
-    assert experiment.observation_count == 10
+    assert experiment.observation_count == 7
     assert options.observation_count == 12
 
 

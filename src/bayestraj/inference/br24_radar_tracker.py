@@ -14,6 +14,7 @@ from bayestraj.inference.br24_radar_inference import (
     BR24SMCAdapter,
     normalize_radar_inference_method,
 )
+from bayestraj.inference.configuration import DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT
 from bayestraj.inference.ctrv_smc import (
     SequentialMonteCarloCTRVConfig,
 )
@@ -76,7 +77,7 @@ class BR24BayesianRadarTracker:
         config: SequentialMonteCarloCTRVConfig | None = None,
         seed: int = 42,
         inference_method: str = "smc",
-        observation_count: int = 10,
+        observation_count: int = DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT,
         vi_config: Mapping[str, Any] | None = None,
         mcmc_config: Mapping[str, Any] | None = None,
     ) -> BR24BayesianRadarTracker:
@@ -108,7 +109,7 @@ class BR24BayesianRadarTracker:
         config=None,
         seed=42,
         inference_method="smc",
-        observation_count=10,
+        observation_count=DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT,
         vi_config=None,
         mcmc_config=None,
     ) -> BR24BayesianRadarTracker:
@@ -224,7 +225,7 @@ def track_br24_csv(
     config: SequentialMonteCarloCTRVConfig | None = None,
     seed: int = 42,
     inference_method: str = "smc",
-    observation_count: int = 10,
+    observation_count: int = DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT,
     vi_config: Mapping[str, Any] | None = None,
     mcmc_config: Mapping[str, Any] | None = None,
 ) -> tuple[BR24BayesianRadarTracker, tuple[BR24TrackerStep, ...]]:

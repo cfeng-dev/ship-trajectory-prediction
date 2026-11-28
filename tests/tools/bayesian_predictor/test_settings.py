@@ -927,9 +927,9 @@ def test_observation_noise_floor_is_absent_from_form_and_dialog(form, method):
     assert "sigma_position_observation_floor_m" not in settings.LABELS
 
 
-def test_batch_window_size_defaults_to_five(form):
+def test_batch_window_size_defaults_to_seven(form):
     assert (
-        settings.parse_settings(form).analysis.experiment.batch_observation_count == 5
+        settings.parse_settings(form).analysis.experiment.batch_observation_count == 7
     )
 
 

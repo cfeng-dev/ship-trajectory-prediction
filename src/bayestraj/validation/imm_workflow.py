@@ -90,12 +90,17 @@ def run_imm_evaluation(
     options: IMMEvaluationOptions,
     credible_interval: float = 0.9,
     forecast_seed: int = 42,
-) -> tuple[pd.DataFrame, IMMRollingSummary]:
+    on_forecast=None,
+    retain_predictions=True,
+    complete_forecasts_only=False,
+) -> tuple[pd.DataFrame, IMMRollingSummary | None]:
     """Evaluate raw-radar tracking or known Cartesian associations.
 
     Scoring uses 90-percent intervals by default. Keep the historical forecast
     seed sequence independently of visualization in the predictor tools.
     """
+    if not retain_predictions and on_forecast is None:
+        raise ValueError("Streaming evaluation requires on_forecast.")
     data_file = Path(data_file)
     imm_python = Path(imm_python)
     tracker_type = _load_optional_imm_tracker(imm_python)
@@ -124,6 +129,12 @@ def run_imm_evaluation(
         prediction_count=options.prediction_count,
         stride=options.stride,
     )
+    if complete_forecasts_only:
+        windows = [w for w in windows if w.prediction_count == options.prediction_count]
+        if not windows:
+            raise ValueError(
+                "No complete forecasts remain for the maximum prediction count."
+            )
     if options.max_windows is not None:
         windows = windows[: options.max_windows]
     if not windows:
@@ -194,7 +205,10 @@ def run_imm_evaluation(
             forecast_origin_position=tracker.estimated_position,
             forecast_runtime_seconds=forecast_runtime_seconds,
         )
-        prediction_tables.append(table)
+        if on_forecast is not None:
+            on_forecast(table)
+        if retain_predictions:
+            prediction_tables.append(table)
         print(
             f"Forecast {number}/{len(windows)}: "
             f"ADE={table['position_error_m'].mean():.2f} m, "
@@ -202,6 +216,8 @@ def run_imm_evaluation(
             f"runtime={forecast_runtime_seconds:.3f} s"
         )
 
+    if not retain_predictions:
+        return pd.DataFrame(), None
     predictions = pd.concat(prediction_tables, ignore_index=True)
     summary = _summarize_predictions(predictions)
     _print_summary(summary)

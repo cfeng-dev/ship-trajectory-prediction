@@ -3450,12 +3450,12 @@ def test_br24_dashboard_forwards_window_size_only_to_batch_methods(
         smc_config=inference.create_default_ctrv_smc_config(),
     )
     assert captured["observation_count"] == (
-        window_size if method in {"vi", "mcmc"} else 10
+        window_size if method in {"vi", "mcmc"} else 7
     )
     assert captured["inference_method"] == method
 
 
-def test_dashboard_loader_runs_mcmc_five_observation_sliding_fit_by_default():
+def test_dashboard_loader_runs_mcmc_seven_observation_sliding_fit_by_default():
     dashboard = _load_dashboard_module()
     vi_config = inference.create_default_vi_config()
     mcmc_config = inference.create_default_mcmc_config()
@@ -3497,17 +3497,17 @@ def test_dashboard_loader_runs_mcmc_five_observation_sliding_fit_by_default():
     assert trajectory.reference_x.shape == (14,)
     assert len(fit_calls) == 1
     window, options = fit_calls[0]
-    assert window.observation_count == 5
+    assert window.observation_count == 7
     assert window.timestamps[0] == pd.Timestamp("1970-01-01T00:00:00Z")
-    assert window.timestamps[4] == pd.Timestamp("1970-01-01T00:00:40Z")
+    assert window.timestamps[6] == pd.Timestamp("1970-01-01T00:01:00Z")
     assert options["inference_method"] == "mcmc"
     assert options["seed"] == 42
     assert options["priors"] == bayesian_model.BayesianCTRVPriors()
     assert options["position_observations"].x_meters == pytest.approx(
-        trajectory.observed_x[7:12]
+        trajectory.observed_x[5:12]
     )
     assert options["position_observations"].time_seconds == pytest.approx(
-        np.arange(5) * 10.0
+        np.arange(7) * 10.0
     )
     selected_options = {
         name: value

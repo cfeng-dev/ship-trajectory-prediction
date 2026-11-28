@@ -7,7 +7,7 @@ import bayestraj.inference.cmdstan as inference_support
 import bayestraj.inference.ctrv_smc as smc_model
 
 DEFAULT_FULLRANK_GRAD_SAMPLES = 20
-DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT = 10
+DEFAULT_CTRV_ROLLING_OBSERVATION_COUNT = 7
 INFERENCE_MODES = ("batch", "online")
 BATCH_INFERENCE_METHODS = ("vi", "mcmc")
 ONLINE_INFERENCE_METHODS = ("smc",)

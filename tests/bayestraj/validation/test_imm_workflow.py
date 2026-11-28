@@ -265,8 +265,9 @@ def test_shared_imm_cli_rejects_nonpositive_counts(flag, value):
 
 
 @pytest.mark.parametrize("use_defaults", [False, True])
+@pytest.mark.parametrize("stream", [False, True])
 def test_shared_imm_workflow_preserves_scoring_and_seed_without_trajectory_plots(
-    tmp_path, monkeypatch, use_defaults
+    tmp_path, monkeypatch, use_defaults, stream
 ):
     workflow = importlib.import_module("bayestraj.validation.imm_workflow")
     clock = [0.0]
@@ -342,17 +343,26 @@ def test_shared_imm_workflow_preserves_scoring_and_seed_without_trajectory_plots
     monkeypatch.setattr(workflow.br24, "read_br24_tracking_reference", read_reference)
     monkeypatch.setattr(plt, "subplots", unexpected_plot)
     overrides = {} if use_defaults else {"credible_interval": 0.5, "forecast_seed": 137}
+    batches = []
     table, summary = workflow.run_imm_evaluation(
         data_file=data_file,
         imm_python=backend,
         options=options,
+        on_forecast=batches.append if stream else None,
+        retain_predictions=not stream,
+        complete_forecasts_only=stream,
         **overrides,
     )
-    assert summary.window_count == 1
+    if stream:
+        assert table.empty and summary is None
+        assert len(batches) == 1
+        table = batches[0]
+    else:
+        assert summary.window_count == 1
+        assert summary.mean_fit_runtime_seconds == 3.0
+        assert summary.total_computation_time_seconds == 3.0
     assert table["fit_runtime_seconds"].eq(3.0).all()
     assert "window_runtime_seconds" not in table
-    assert summary.mean_fit_runtime_seconds == 3.0
-    assert summary.total_computation_time_seconds == 3.0
     # Standard normal central 90% by default, or the explicitly requested 50%.
     quantile = 1.6448536269514722 if use_defaults else 0.6744897501960817
     np.testing.assert_allclose(table["x_lower"], -quantile)

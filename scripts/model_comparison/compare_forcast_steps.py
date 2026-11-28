@@ -1,4 +1,4 @@
-"""Compare all forecasts saved in the numbered forecast_step_* directories."""
+"""Compare compact horizon-metric CSVs, or legacy forecast_step_* exports."""
 
 import bayestraj.validation.prediction_horizons as comparison
 from bayestraj.paths import project_path
