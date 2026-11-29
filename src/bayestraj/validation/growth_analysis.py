@@ -17,6 +17,12 @@ from bayestraj.validation.growth_fitting import GrowthFitConfig, fit_growth_curv
 
 DEFAULT_REFERENCE_EXPONENTS = (0.5, 1.0, 1.5, 2.0, 2.5)
 DEFAULT_HORIZON_RANGES = ((0, 30), (0, 60), (0, 120), (0, None))
+METHOD_DIRECTORIES = {
+    "imm": "imm",
+    "smc": "ctrv_smc",
+    "vi": "ctrv_vi",
+    "mcmc": "ctrv_mcmc",
+}
 METRIC_DEFINITIONS = {
     "ADE": "mean Euclidean error over origins and positions 1..H",
     "FDE": "mean endpoint Euclidean error at H",
@@ -357,21 +363,24 @@ def run_growth_analysis(
     plot_types: Sequence[str] | None = None,
     max_plots: int = 10,
     plot_range_index: int | None = None,
+    dataset: GrowthDataset | None = None,
 ) -> GrowthAnalysisResult:
-    """Analyze stored metrics and export descriptive fits and their limitations."""
+    """Analyze stored metrics; an existing dataset avoids rereading forecasts."""
     _validate_options(metrics, reference_exponents, horizon_ranges_seconds)
     if plot_language not in {"de", "en"}:
         raise ValueError("plot_language must be 'de' or 'en'.")
     selected_types = growth_plotting.validate_growth_plot_options(
         plot_types, max_plots, plot_range_index, uncertainty=uncertainty
     )
-    data = (
-        growth_data.read_uncertainty_growth_data(
-            input_dir, fallback_dirs=uncertainty_input_dirs
+    data = dataset
+    if data is None:
+        data = (
+            growth_data.read_uncertainty_growth_data(
+                input_dir, fallback_dirs=uncertainty_input_dirs
+            )
+            if uncertainty
+            else growth_data.read_growth_data(input_dir)
         )
-        if uncertainty
-        else growth_data.read_growth_data(input_dir)
-    )
     fits = fit_growth_analysis(
         data,
         metrics=metrics,
@@ -448,9 +457,108 @@ def run_growth_analysis(
     return GrowthAnalysisResult(data, fits, references, figures)
 
 
+def run_method_growth_analysis(
+    input_dir: str | Path,
+    output_dir: str | Path,
+    figure_dir: str | Path,
+    *,
+    inference_method: str,
+    analyze_error: bool = True,
+    analyze_uncertainty: bool = True,
+    metrics: Sequence[str] = ("ADE", "FDE", "RMSE"),
+    reference_exponents: Sequence[float] = DEFAULT_REFERENCE_EXPONENTS,
+    fit_config: GrowthFitConfig | None = None,
+    horizon_ranges_seconds: Sequence[
+        tuple[float, float | None]
+    ] = DEFAULT_HORIZON_RANGES,
+    bootstrap: BootstrapConfig | None = None,
+    show_plots: bool = True,
+    save_plots: bool = False,
+    save_csv: bool = True,
+    plot_language: str = "de",
+    uncertainty_input_dirs: Sequence[str | Path] = (),
+    plot_types: Sequence[str] = ("power_fit", "exponents"),
+    uncertainty_plot_types: Sequence[str] = ("power_fit", "exponents", "uncertainty"),
+    max_plots: int = 10,
+    plot_range_index: int | None = None,
+) -> dict[str, GrowthAnalysisResult]:
+    """Analyze one method in its own directory, sharing data and the plot budget."""
+    if inference_method not in METHOD_DIRECTORIES:
+        raise ValueError(f"Select inference_method from {tuple(METHOD_DIRECTORIES)}.")
+    if not analyze_error and not analyze_uncertainty:
+        raise ValueError("Enable at least one growth analysis.")
+    _validate_options(metrics, reference_exponents, horizon_ranges_seconds)
+    if plot_language not in {"de", "en"}:
+        raise ValueError("plot_language must be 'de' or 'en'.")
+    for selected_types in (plot_types, uncertainty_plot_types):
+        growth_plotting.validate_growth_plot_options(
+            selected_types, max_plots, plot_range_index
+        )
+    loaded = growth_data.read_growth_data(input_dir)
+    curves = loaded.curves.loc[
+        loaded.curves.inference_method == inference_method
+    ].copy()
+    if curves.empty:
+        raise ValueError(
+            f"No saved forecasts for inference_method={inference_method!r}."
+        )
+    # Keep the loader's shared-origin cohort when selecting one method for fitting.
+    models = set(curves.model)
+    primary = GrowthDataset(
+        curves,
+        loaded.origins.loc[loaded.origins.model.isin(models)].copy()
+        if not loaded.origins.empty
+        else loaded.origins.copy(),
+        loaded.audit.loc[loaded.audit.model.isin(models)].copy(),
+    )
+    method_dir = METHOD_DIRECTORIES[inference_method]
+    options = dict(
+        input_dir=input_dir,
+        output_dir=Path(output_dir) / method_dir,
+        reference_exponents=reference_exponents,
+        fit_config=fit_config,
+        horizon_ranges_seconds=horizon_ranges_seconds,
+        bootstrap=bootstrap,
+        show_plots=show_plots,
+        save_plots=save_plots,
+        save_csv=save_csv,
+        plot_language=plot_language,
+        max_plots=max_plots,
+        plot_range_index=plot_range_index,
+    )
+    results = {}
+    if analyze_error:
+        results["error"] = run_growth_analysis(
+            **options,
+            figure_dir=Path(figure_dir) / method_dir / "error",
+            metrics=metrics,
+            plot_types=plot_types,
+            dataset=primary,
+        )
+    if analyze_uncertainty:
+        remaining = max_plots - sum(len(result.figures) for result in results.values())
+        uncertainty_data = growth_data.read_uncertainty_growth_data(
+            input_dir, fallback_dirs=uncertainty_input_dirs, primary=primary
+        )
+        results["uncertainty"] = run_growth_analysis(
+            **{
+                **options,
+                "show_plots": show_plots and remaining > 0,
+                "save_plots": save_plots and remaining > 0,
+                "max_plots": max(1, remaining),
+            },
+            figure_dir=Path(figure_dir) / method_dir / "uncertainty",
+            metrics=("SIGMA_POS",),
+            plot_types=uncertainty_plot_types,
+            uncertainty=True,
+            dataset=uncertainty_data,
+        )
+    return results
+
+
 def run_configured_analysis(
     *, argv: Sequence[str] | None = None, **settings
-) -> GrowthAnalysisResult:
+) -> GrowthAnalysisResult | dict[str, GrowthAnalysisResult]:
     """Apply lightweight command-line overrides to script-owned configuration."""
     parser = argparse.ArgumentParser(
         description="Fit growth laws to saved forecast metrics; no new inference."
@@ -478,6 +586,16 @@ def run_configured_analysis(
     saving.add_argument("--no-save-plots", dest="save_plots", action="store_false")
     parser.set_defaults(save_plots=settings.get("save_plots", False))
     parser.add_argument("--no-save-csv", action="store_true")
+    method_analysis = "inference_method" in settings
+    if method_analysis:
+        parser.add_argument("--no-error", action="store_true")
+        parser.add_argument("--no-uncertainty", action="store_true")
+        parser.add_argument(
+            "--uncertainty-plot-types",
+            nargs="+",
+            choices=growth_plotting.GROWTH_PLOT_TYPES,
+            default=settings.get("uncertainty_plot_types"),
+        )
     options = parser.parse_args(argv)
     settings.update(
         input_dir=options.input_dir,
@@ -492,4 +610,11 @@ def run_configured_analysis(
     settings["show_plots"] = settings["show_plots"] and not options.no_show
     settings["save_plots"] = options.save_plots
     settings["save_csv"] = settings["save_csv"] and not options.no_save_csv
+    if method_analysis:
+        settings["analyze_error"] = settings["analyze_error"] and not options.no_error
+        settings["analyze_uncertainty"] = (
+            settings["analyze_uncertainty"] and not options.no_uncertainty
+        )
+        settings["uncertainty_plot_types"] = options.uncertainty_plot_types
+        return run_method_growth_analysis(**settings)
     return run_growth_analysis(**settings)

@@ -425,10 +425,14 @@ def read_growth_data(input_dir: str | Path) -> GrowthDataset:
 
 
 def read_uncertainty_growth_data(
-    input_dir: str | Path, *, fallback_dirs: Sequence[str | Path] = ()
+    input_dir: str | Path,
+    *,
+    fallback_dirs: Sequence[str | Path] = (),
+    primary: GrowthDataset | None = None,
 ) -> GrowthDataset:
     """Use saved covariance sources without mixing different forecast runs."""
-    primary = read_growth_data(input_dir)
+    if primary is None:
+        primary = read_growth_data(input_dir)
     curves = {
         label: group.copy()
         for label, group in primary.curves.groupby("model", sort=False)

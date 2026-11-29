@@ -1,4 +1,4 @@
-"""Fit descriptive error-growth laws from saved horizon-evaluation CSVs."""
+"""Analyze saved IMM forecast error and uncertainty growth."""
 
 from collections.abc import Sequence
 
@@ -11,8 +11,12 @@ from bayestraj.validation.growth_analysis import (
 from bayestraj.validation.growth_fitting import GrowthFitConfig
 
 INPUT_DIR = project_path("results/forecast_evaluation")
-OUTPUT_DIR = project_path("results/error_growth_analysis")
-FIGURE_DIR = project_path("figures/error_growth_analysis/error")
+UNCERTAINTY_INPUT_DIRS = (project_path("results/evaluation"),)
+OUTPUT_DIR = project_path("results/growth_evaluation")
+FIGURE_DIR = project_path("figures/growth_evaluation")
+INFERENCE_METHOD = "imm"
+ANALYZE_ERROR = True
+ANALYZE_UNCERTAINTY = True
 METRICS = ("ADE", "FDE", "RMSE")  # RMSE is the existing prefix metric.
 REFERENCE_EXPONENTS = (0.5, 1.0, 1.5, 2.0, 2.5)
 FIT_OFFSET = True
@@ -30,21 +34,26 @@ BOOTSTRAP = BootstrapConfig(replicates=0, block_length_origins=None, seed=42)
 SHOW_PLOTS = True
 # Optional details: "empirical", "reference", "residuals", "log_log".
 PLOT_TYPES = ("power_fit", "exponents")  # Fit and interval comparison per metric.
-MAX_PLOTS = 10  # Maximum number of figure windows (1..10).
+UNCERTAINTY_PLOT_TYPES = ("power_fit", "exponents", "uncertainty")
+MAX_PLOTS = 10  # Shared maximum across both analyses (1..10).
 PLOT_RANGE_INDEX = None  # None: longest fit interval; 0: first configured interval.
 SAVE_PLOTS = False  # Enable explicitly to write PNG files.
 SAVE_CSV = True
 PLOT_LANGUAGE = "de"
 
 
-def main(argv: Sequence[str] | None = None) -> GrowthAnalysisResult:
-    """Read saved forecasts once; numerical fits do not invoke motion inference."""
+def main(argv: Sequence[str] | None = None) -> dict[str, GrowthAnalysisResult]:
+    """Read saved forecasts once and export both analyses under imm/."""
     try:
         return run_configured_analysis(
             argv=argv,
             input_dir=INPUT_DIR,
             output_dir=OUTPUT_DIR,
             figure_dir=FIGURE_DIR,
+            inference_method=INFERENCE_METHOD,
+            analyze_error=ANALYZE_ERROR,
+            analyze_uncertainty=ANALYZE_UNCERTAINTY,
+            uncertainty_input_dirs=UNCERTAINTY_INPUT_DIRS,
             metrics=METRICS,
             reference_exponents=REFERENCE_EXPONENTS,
             fit_config=FIT_CONFIG,
@@ -55,6 +64,7 @@ def main(argv: Sequence[str] | None = None) -> GrowthAnalysisResult:
             save_csv=SAVE_CSV,
             plot_language=PLOT_LANGUAGE,
             plot_types=PLOT_TYPES,
+            uncertainty_plot_types=UNCERTAINTY_PLOT_TYPES,
             max_plots=MAX_PLOTS,
             plot_range_index=PLOT_RANGE_INDEX,
         )
