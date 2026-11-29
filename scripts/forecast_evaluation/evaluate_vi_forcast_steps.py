@@ -9,6 +9,7 @@ DATA_FILE = project_path("data/processed/BR24_imm_tracked_trajectory.csv")
 OUTPUT_DIR = project_path("results/forecast_evaluation")  # One metric CSV per method.
 PREDICTION_COUNTS = tuple(range(1, 101))  # Future positions; seconds are exported too.
 MAX_WINDOWS = None
+EXPORT_UNCERTAINTY = False  # Endpoint predictive position covariance and spread.
 
 EXPERIMENT = ctrv_config.RollingExperimentConfig(
     observation_count=7,  # Fixed VI observation window throughout the comparison.
@@ -43,6 +44,7 @@ def main(argv=None):
         priors=PRIORS,
         max_windows=MAX_WINDOWS,
         compact=True,
+        export_uncertainty=EXPORT_UNCERTAINTY,
         argv=argv,
     )
 

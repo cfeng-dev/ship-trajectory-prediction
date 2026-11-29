@@ -435,7 +435,7 @@ def test_cli_override_exports_selected_method_without_overwriting_other_methods(
     monkeypatch.setitem(
         namespace["main"].__globals__,
         "EXPERIMENT",
-        replace(namespace["EXPERIMENT"], inference_method="smc"),
+        replace(namespace["EXPERIMENT"], inference_method="smc", observation_count=10),
     )
     monkeypatch.chdir(tmp_path)
 

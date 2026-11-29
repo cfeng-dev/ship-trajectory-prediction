@@ -8,6 +8,7 @@ IMM_PYTHON = project_path("external/IMM/br24_imm.py")
 OUTPUT_DIR = project_path("results/forecast_evaluation")  # One metric CSV per method.
 PREDICTION_COUNTS = tuple(range(1, 101))  # Future positions; seconds are exported too.
 MAX_WINDOWS = None
+EXPORT_UNCERTAINTY = False  # Endpoint predictive position covariance and spread.
 FORECAST_SEED = 42
 
 
@@ -21,6 +22,7 @@ def main(argv=None):
         max_windows=MAX_WINDOWS,
         forecast_seed=FORECAST_SEED,
         compact=True,
+        export_uncertainty=EXPORT_UNCERTAINTY,
         argv=argv,
     )
 

@@ -19,6 +19,7 @@ import bayestraj.observations.io as observations_io
 import bayestraj.observations.window as observation_window
 import bayestraj.validation.cli as validation_cli
 import bayestraj.validation.metrics as metrics
+import bayestraj.validation.position_uncertainty as position_uncertainty
 import bayestraj.validation.reporting as reporting
 import bayestraj.validation.rolling as rolling_validation
 
@@ -57,6 +58,7 @@ def run_bayesian_ctrv_evaluation(
     on_forecast=None,
     retain_predictions=True,
     complete_forecasts_only=False,
+    include_position_covariance: bool = False,
 ):
     """Evaluate forecasts and optionally collect consumed BR24 association rows.
 
@@ -64,6 +66,8 @@ def run_bayesian_ctrv_evaluation(
     the two-value return contract or processing additional radar cycles.
     on_forecast receives each scored window immediately. Streaming callers can
     disable retention; the return value is then an empty table and no summary.
+    include_position_covariance adds covariance of paired latent forecast draws
+    to each scored table before streaming, without changing the scoring metrics.
     """
     if not retain_predictions and on_forecast is None:
         raise ValueError("Streaming evaluation requires on_forecast.")
@@ -113,6 +117,7 @@ def run_bayesian_ctrv_evaluation(
             on_forecast=on_forecast,
             retain_predictions=retain_predictions,
             complete_forecasts_only=complete_forecasts_only,
+            include_position_covariance=include_position_covariance,
         )
     return _run_evaluation(
         data_file=data_file,
@@ -131,6 +136,7 @@ def run_bayesian_ctrv_evaluation(
         on_forecast=on_forecast,
         retain_predictions=retain_predictions,
         complete_forecasts_only=complete_forecasts_only,
+        include_position_covariance=include_position_covariance,
     )
 
 
@@ -152,6 +158,7 @@ def _run_evaluation(
     on_forecast=None,
     retain_predictions=True,
     complete_forecasts_only=False,
+    include_position_covariance: bool = False,
 ):
     """Run one configured rolling evaluation."""
     inference_mode, inference_method, window_mode = (
@@ -419,6 +426,8 @@ def _run_evaluation(
             position_noise_seed=experiment.position_noise_seed,
         )
         table["fit_runtime_seconds"] = fit_runtime_seconds
+        if include_position_covariance:
+            position_uncertainty.attach_predictive_position_covariance(table, fit)
         if on_forecast is not None:
             on_forecast(table)
         if retain_predictions:
@@ -456,6 +465,7 @@ def _run_br24_radar_evaluation(
     on_forecast=None,
     retain_predictions=True,
     complete_forecasts_only=False,
+    include_position_covariance: bool = False,
 ):
     """Evaluate raw-radar tracking or a fixed sequence of associated BR24 fixes."""
     inference_mode, inference_method, _ = (
@@ -654,6 +664,8 @@ def _run_br24_radar_evaluation(
             position_noise_seed=experiment.position_noise_seed,
         )
         table["fit_runtime_seconds"] = fit_runtime_seconds
+        if include_position_covariance:
+            position_uncertainty.attach_predictive_position_covariance(table, fit)
         if on_forecast is not None:
             on_forecast(table)
         if retain_predictions:

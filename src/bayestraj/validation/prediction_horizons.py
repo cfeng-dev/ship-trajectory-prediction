@@ -65,15 +65,30 @@ COMPACT_METRIC_COLUMNS = (
     "mcmc_rhat_max",
     "mcmc_divergences",
 )
+POSITION_UNCERTAINTY_COLUMNS = (
+    "position_cov_xx_m2",
+    "position_cov_xy_m2",
+    "position_cov_yy_m2",
+    "position_sigma_m",
+    "uncertainty_source",
+)
 
 
-def _forecast_metric_rows(predictions, counts):
-    """Reduce one longest forecast to all requested prefix metrics in linear time."""
+def _forecast_metric_rows(
+    predictions: pd.DataFrame,
+    counts: tuple[int, ...],
+    *,
+    export_uncertainty: bool = False,
+) -> pd.DataFrame:
+    """Reduce prefix metrics; optional covariance describes each endpoint only."""
     method = predictions["inference_method"].iloc[0]
     table = _validated_predictions(predictions, method).sort_values("horizon_step")
+    columns = COMPACT_METRIC_COLUMNS + (
+        POSITION_UNCERTAINTY_COLUMNS if export_uncertainty else ()
+    )
     maximum = max(counts)
     if len(table) < maximum:
-        return pd.DataFrame(columns=COMPACT_METRIC_COLUMNS)
+        return pd.DataFrame(columns=columns)
     if (
         table["window_index"].nunique() != 1
         or len(table) != maximum
@@ -81,7 +96,7 @@ def _forecast_metric_rows(predictions, counts):
     ):
         raise ValueError("Expected one complete maximum-horizon forecast.")
     first = table.iloc[0]
-    rows = pd.DataFrame(index=np.arange(len(counts)), columns=COMPACT_METRIC_COLUMNS)
+    rows = pd.DataFrame(index=np.arange(len(counts)), columns=columns)
     for field in (
         "inference_method",
         "observation_count",
@@ -109,6 +124,24 @@ def _forecast_metric_rows(predictions, counts):
     rows["ade_m"] = np.cumsum(errors)[indices] / horizons
     rows["fde_m"] = errors[indices]
     rows["rmse_m"] = np.sqrt(np.cumsum(errors**2)[indices] / horizons)
+    if export_uncertainty:
+        covariance_fields = ("cov_xx", "cov_xy", "cov_yy")
+        if not set(covariance_fields).issubset(table.columns):
+            raise ValueError(
+                "Uncertainty export requires predictive position covariance."
+            )
+        covariance = table[list(covariance_fields)].to_numpy(dtype=float)[indices]
+        if not np.isfinite(covariance).all() or np.any(covariance[:, [0, 2]] < 0):
+            raise ValueError(
+                "Predictive position covariance must have finite variances."
+            )
+        rows[list(POSITION_UNCERTAINTY_COLUMNS[:3])] = covariance
+        rows["position_sigma_m"] = np.sqrt(covariance[:, 0] + covariance[:, 2])
+        rows["uncertainty_source"] = (
+            "imm_analytic_mixture"
+            if method == "imm"
+            else "posterior_predictive_samples"
+        )
     for destination, source in (
         ("energy_score_m", "energy_score_m"),
         ("negative_log_predictive_density", "negative_log_predictive_density"),
@@ -128,7 +161,15 @@ def _forecast_metric_rows(predictions, counts):
 
 
 def _run_compact_evaluation(
-    workflow, options, *, method, directory, counts, observation_count, context
+    workflow,
+    options,
+    *,
+    method,
+    directory,
+    counts,
+    observation_count,
+    context,
+    export_uncertainty: bool = False,
 ):
     """Flush one CSV batch after each fit; retain completed batches on interruption."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -137,6 +178,7 @@ def _run_compact_evaluation(
     record = {
         **context,
         "format": COMPACT_FORMAT,
+        "export_uncertainty": export_uncertainty,
         "inference_method": method,
         "observation_count": observation_count,
         "prediction_counts": list(counts),
@@ -151,13 +193,18 @@ def _run_compact_evaluation(
         "completed_forecast_count": 0,
         "sha256": None,
     }
+    columns = COMPACT_METRIC_COLUMNS + (
+        POSITION_UNCERTAINTY_COLUMNS if export_uncertainty else ()
+    )
     with destination.open("w", encoding="utf-8", newline="") as stream:
-        stream.write(pd.DataFrame(columns=COMPACT_METRIC_COLUMNS).to_csv(index=False))
+        stream.write(pd.DataFrame(columns=columns).to_csv(index=False))
         stream.flush()
         _store_compact_record(directory, destination.name, record)
 
         def save_forecast(table):
-            rows = _forecast_metric_rows(table, counts)
+            rows = _forecast_metric_rows(
+                table, counts, export_uncertainty=export_uncertainty
+            )
             if rows.empty:
                 return
             stream.write(rows.to_csv(index=False, header=False))
@@ -370,6 +417,7 @@ def run_prediction_horizon_evaluation(
     mcmc_config=None,
     fullrank_grad_samples=inference.DEFAULT_FULLRANK_GRAD_SAMPLES,
     compact=False,
+    export_uncertainty: bool = False,
     argv=None,
 ):
     """Run one Bayesian CTRV configuration and export shorter forecast prefixes.
@@ -379,7 +427,12 @@ def run_prediction_horizon_evaluation(
     evaluation, since shorter prefixes reuse its forecasts. Comparison scripts
     compute aggregate metrics and plots later without rerunning inference.
     compact=True instead streams one metric CSV with all horizons after each fit.
+    With compact=True, export_uncertainty=True additionally exports latent
+    predictive covariance and sqrt(trace(covariance)) at each endpoint, rather
+    than a prefix average. Legacy per-position CSVs retain their existing schema.
     """
+    if export_uncertainty and not compact:
+        raise ValueError("Position uncertainty export requires compact=True.")
     parser = argparse.ArgumentParser(
         description=run_prediction_horizon_evaluation.__doc__
     )
@@ -446,6 +499,8 @@ def run_prediction_horizon_evaluation(
         credible_interval=credible_interval,
         options=options,
     )
+    if export_uncertainty:
+        workflow_options["include_position_covariance"] = True
     context = {
         "data_file": str(Path(data_file).resolve()),
         "inference_seed": experiment.inference_seed,
@@ -463,6 +518,7 @@ def run_prediction_horizon_evaluation(
             directory=directory,
             counts=counts,
             observation_count=observation_count,
+            export_uncertainty=export_uncertainty,
             context={
                 **context,
                 "vi_config": vi_config,
@@ -500,9 +556,16 @@ def run_imm_prediction_horizon_evaluation(
     credible_interval=0.9,
     stride=1,
     compact=False,
+    export_uncertainty: bool = False,
     argv=None,
 ):
-    """Run the existing IMM tracker once and export every requested prefix."""
+    """Export IMM prefixes, optionally including analytic endpoint covariance.
+
+    export_uncertainty=True requires compact=True. The default legacy output
+    already retains its existing analytic cov_xx, cov_xy and cov_yy columns.
+    """
+    if export_uncertainty and not compact:
+        raise ValueError("Position uncertainty export requires compact=True.")
     parser = argparse.ArgumentParser(
         description=run_imm_prediction_horizon_evaluation.__doc__
     )
@@ -560,6 +623,7 @@ def run_imm_prediction_horizon_evaluation(
             directory=directory,
             counts=counts,
             observation_count=options.observation_count,
+            export_uncertainty=export_uncertainty,
             context={**context, "student_t_scores": options.student_t_scores},
         )
     predictions, _summary = imm_workflow.run_imm_evaluation(**workflow_options)
