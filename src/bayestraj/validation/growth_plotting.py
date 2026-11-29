@@ -30,7 +30,8 @@ _TEXT = {
         "empirical": "Empirisches Fehlerwachstum",
         "empirical_uncertainty": "Empirisches Unsicherheitswachstum",
         "reference": "Vergleich angepasster Referenzfunktionen",
-        "power_fit": "Angepasste Potenzfunktionen",
+        "power_fit": "Analyse des Fehlerwachstums",
+        "uncertainty_fit": "Analyse des Unsicherheitswachstums",
         "exponents": "Vergleich der Wachstumsexponenten",
         "residuals": "Fit-Residuen",
         "residual_label": "Empirisch − angepasst [m]",
@@ -42,6 +43,9 @@ _TEXT = {
         "best": "beste Referenz",
         "full": "Gesamter Horizont",
         "fit": "Fit",
+        "power_function": "Potenzfunktion",
+        "decimal_separator": ",",
+        "unavailable": "n. v.",
         "fit_units": "$t$ in s; Ergebnis in m.",
         "offset_note": (
             "Mit Offset c entspricht die Steigung von log(f(t)) nicht direkt b."
@@ -59,7 +63,8 @@ _TEXT = {
         "empirical": "Empirical error growth",
         "empirical_uncertainty": "Empirical uncertainty growth",
         "reference": "Fitted reference-function comparison",
-        "power_fit": "Fitted power functions",
+        "power_fit": "Error growth analysis",
+        "uncertainty_fit": "Uncertainty growth analysis",
         "exponents": "Growth exponent comparison",
         "residuals": "Fit residuals",
         "residual_label": "Empirical − fitted [m]",
@@ -71,6 +76,9 @@ _TEXT = {
         "best": "best reference",
         "full": "Full horizon",
         "fit": "Fit",
+        "power_function": "Power function",
+        "decimal_separator": ".",
+        "unavailable": "n/a",
         "fit_units": "$t$ in s; result in m.",
         "offset_note": (
             "With offset c, the slope of log(f(t)) does not directly equal b."
@@ -84,6 +92,7 @@ _TEXT = {
 }
 _REFERENCE_STYLES = (":", "--", "-.", (0, (5, 1, 1, 1)), (0, (8, 2)))
 _RANGE_HATCHES = ("", "//", "..", "xx", "\\\\", "++")
+_DISPLAY_OFFSET_ATOL_M = 1e-10  # Annotation only; curves retain the full fitted offset.
 DEFAULT_GROWTH_PLOT_TYPES = ("power_fit", "exponents")
 GROWTH_PLOT_TYPES = (
     "empirical",
@@ -180,13 +189,49 @@ def _power(row: pd.Series, times: np.ndarray) -> np.ndarray:
         return row["offset_c"] + row["scaling_a"] * times ** row["exponent_b"]
 
 
-def _math_number(value: float) -> str:
-    """Keep four significant digits and render scientific notation in MathText."""
-    number = f"{value:.4g}"
+def _math_number(
+    value: float, text: dict[str, str], *, decimals: int | None = None
+) -> str:
+    """Format localized MathText with four significant digits or fixed decimals."""
+    number = f"{value:.4g}" if decimals is None else f"{value:.{decimals}f}"
+    if text["decimal_separator"] == ",":
+        number = number.replace(".", "{,}")
     if "e" not in number:
         return number
     mantissa, exponent = number.split("e")
     return rf"{mantissa}\times 10^{{{int(exponent)}}}"
+
+
+def _fit_label(row: pd.Series, text: dict[str, str]) -> str:
+    exponent = _math_number(row.exponent_b, text, decimals=4)
+    return f"{text['power_function']} ($b = {exponent}$)"
+
+
+def _negligible_offset(row: pd.Series) -> bool:
+    return abs(row.offset_c) <= _DISPLAY_OFFSET_ATOL_M
+
+
+def _fit_quality(row: pd.Series, text: dict[str, str]) -> str:
+    """Report stored fit diagnostics without recomputing them from plotted points."""
+    parts = []
+    for name, field, decimals, unit in (
+        ("$R^2$", "r_squared", 4, ""),
+        ("Fit-RMSE", "fit_rmse", None, " m"),
+    ):
+        try:
+            value = float(row.get(field, np.nan))
+        except (TypeError, ValueError):
+            value = np.nan
+        if not np.isfinite(value):
+            parts.append(f"{name} = {text['unavailable']}")
+        else:
+            number = _math_number(value, text, decimals=decimals)
+            parts.append(
+                f"$R^2 = {number}$"
+                if field == "r_squared"
+                else f"{name} = ${number}${unit}"
+            )
+    return "; ".join(parts)
 
 
 def _fit_note(
@@ -202,15 +247,21 @@ def _fit_note(
     }.get(metric, rf"\mathrm{{{metric}}}")
     equations = []
     for model, row in rows:
-        offset = _math_number(row.offset_c)
-        scale = _math_number(abs(row.scaling_a))
-        exponent = _math_number(row.exponent_b)
-        sign = "+" if row.scaling_a >= 0 else "-"
+        exponent = _math_number(row.exponent_b, text, decimals=4)
+        relation = "="
+        if _negligible_offset(row):
+            scale = _math_number(row.scaling_a, text)
+            expression = rf"{scale}\,t^{{{exponent}}}"
+            if row.offset_c != 0:
+                relation = r"\approx"
+        else:
+            offset = _math_number(row.offset_c, text)
+            scale = _math_number(abs(row.scaling_a), text)
+            sign = "+" if row.scaling_a >= 0 else "-"
+            expression = rf"{offset} {sign} {scale}\,t^{{{exponent}}}"
         prefix = f"{labels[model]}: " if len(rows) > 1 else ""
-        equations.append(
-            prefix
-            + rf"$\widehat{{{symbol}}}(t) = {offset} {sign} {scale}\,t^{{{exponent}}}$"
-        )
+        equations.append(prefix + rf"$\widehat{{{symbol}}}(t) {relation} {expression}$")
+        equations.append(_fit_quality(row, text))
     return "\n".join([*equations, text["fit_units"]]) if equations else ""
 
 
@@ -264,14 +315,38 @@ def _valid_fits(fits: pd.DataFrame) -> pd.DataFrame:
 
 
 def _range_name(rows: pd.DataFrame, text: dict[str, str]) -> str:
-    if "range_label" in rows and rows["range_label"].notna().any():
-        label = str(rows["range_label"].dropna().iloc[0])
-        if label.lower() in {"full", "full horizon", "full available horizon"}:
-            return text["full"]
-        return label
     lower = rows["horizon_min_seconds"].min()
     upper = rows["horizon_max_seconds"].max()
-    return f"{lower:g}–{upper:g} s"
+    return f"{lower:g}–{upper:g} s".replace(".", text["decimal_separator"])
+
+
+def _analysis_title(
+    metric: str,
+    models: dict[str, pd.DataFrame],
+    rows: pd.DataFrame,
+    text: dict[str, str],
+) -> str:
+    """Omit the interval for full-horizon fits; otherwise use evaluated bounds."""
+    metric_name = {
+        "SIGMA_POS": r"$\sigma_{\mathrm{pos}}$",
+        "POSITION_RMSE": text["position_rmse"],
+    }.get(metric, metric)
+    kind = "uncertainty_fit" if metric == "SIGMA_POS" else "power_fit"
+    title = f"{text[kind]} ({metric_name})"
+    if rows.empty:
+        return title
+    rows = rows.loc[rows.model.isin(models)]
+    for model, selected in rows.groupby("model", sort=False):
+        times, _values = _curve(models[model], metric)
+        if not times.size:
+            continue
+        lower = selected.horizon_min_seconds.min()
+        upper = selected.horizon_max_seconds.max()
+        if (lower > times.min() and not np.isclose(lower, times.min())) or (
+            upper < times.max() and not np.isclose(upper, times.max())
+        ):
+            return f"{title} · {_range_name(rows, text)}"
+    return title
 
 
 class _Figures:
@@ -386,7 +461,7 @@ def _plot_range_fits(
             for index, (_, row) in enumerate(selected.iterrows()):
                 best = row.get("is_best_reference", False)
                 best = pd.notna(best) and bool(best)
-                label = f"c + a·t^b, b={row.exponent_b:g}"
+                label = _fit_label(row, text)
                 if best:
                     label += f" ({text['best']})"
                 _fit_line(
@@ -429,19 +504,19 @@ def _plot_range_fits(
                 x, y = _curve(table, metric, bounds=bounds)
                 if x.size:
                     axis.plot(x, y, color=colors[model], label=labels[model])
-            for model, row, _x, _y in usable:
+            for _model, row, _x, _y in usable:
                 _fit_line(
                     axis,
                     row,
                     color="black",
                     linestyle="--",
-                    label=f"{labels[model]}: {text['fit']} (b={row.exponent_b:g})",
+                    label=_fit_label(row, text),
                 )
             figures.finish(
                 figure,
                 axis,
                 f"power_fit_{_slug(metric)}_{range_key}",
-                f"{text['power_fit']} ({metric}) · {range_name}",
+                _analysis_title(metric, models, free, text),
                 _metric_label(metric, text),
                 note=_fit_note(
                     [(model, row) for model, row, _x, _y in usable],
@@ -579,7 +654,7 @@ def _plot_log(
                     positive=True,
                     color="black",
                     linestyle="--",
-                    label=f"{labels[model]}: {figures.text['fit']} (b={row.exponent_b:g})",
+                    label=_fit_label(row, figures.text),
                 )
                 shown_fits.append((model, row))
                 break
@@ -587,7 +662,12 @@ def _plot_log(
         figure,
         axis,
         f"log_log_{_slug(metric)}",
-        f"{figures.text['log_log']} ({metric})",
+        _analysis_title(
+            metric,
+            models,
+            pd.DataFrame([row for _model, row in shown_fits]),
+            figures.text,
+        ),
         _metric_label(metric, figures.text),
         note="\n".join(
             filter(

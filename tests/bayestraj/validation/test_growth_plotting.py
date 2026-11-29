@@ -65,6 +65,8 @@ def _inputs():
                         "range_index": range_index,
                         "range_label": label,
                         "fit_status": "ok",
+                        "r_squared": 0.987654,
+                        "fit_rmse": 0.456789,
                         "is_best_reference": function == "reference_power"
                         and exponent == 1.5,
                     }
@@ -208,7 +210,7 @@ def test_reference_and_free_curves_use_fitted_parameters_and_actual_ranges():
         np.testing.assert_allclose(
             line.get_ydata(), 3 + scale * line.get_xdata() ** 1.5
         )
-        assert "b=1.5" in line.get_label()
+        assert r"$b = 1{,}5000$" in line.get_label()
 
 
 @pytest.mark.parametrize("kind", ("power_fit", "log_log"))
@@ -238,7 +240,12 @@ def test_free_fit_is_black_and_shows_its_equation_below_the_axis(
     notes = "\n".join(text.get_text() for text in axis.figure.texts)
     assert "(t)" in notes and "$t$ in s" in notes
     assert r"\tau" not in notes
-    assert "3.25" in notes and "0.125" in notes and "1.625" in notes
+    numbers = (
+        ("3{,}25", "0{,}125", "1{,}6250")
+        if language == "de"
+        else ("3.25", "0.125", "1.6250")
+    )
+    assert all(number in notes for number in numbers)
     assert (r"\sigma" if metric == "SIGMA_POS" else r"\mathrm{ADE}") in notes
     assert "in s" in notes and "in m" in notes
     axis.figure.canvas.draw()
@@ -260,7 +267,7 @@ def test_fit_equations_identify_models_when_multiple_models_are_plotted():
     notes = "\n".join(text.get_text() for text in axis.figure.texts)
     assert "IMM:" in notes
     assert "Bayessches CTRV (VI, T=7):" in notes
-    assert notes.count("t^{1.5}") == 2
+    assert notes.count("t^{1{,}5000}") == 2
 
 
 def test_fit_equation_renders_small_coefficients_as_scientific_notation():
@@ -272,8 +279,178 @@ def test_fit_equation_renders_small_coefficients_as_scientific_notation():
     )
     axis = _axis(figures, "power_fit")
     notes = "\n".join(text.get_text() for text in axis.figure.texts)
-    assert r"1.234\times 10^{-6}" in notes
+    assert r"1{,}234\times 10^{-6}" in notes
     axis.figure.canvas.draw()
+
+
+@pytest.mark.parametrize("language", ("de", "en"))
+@pytest.mark.parametrize("method", ("imm", "smc", "vi", "mcmc"))
+def test_power_fit_title_legend_and_quality_are_consistent_across_methods(
+    language, method
+):
+    curves, fits = _inputs()
+    model = "IMM" if method == "imm" else f"Bayesian CTRV ({method.upper()})"
+    curves = curves.loc[curves.model == "IMM"].assign(
+        model=model, inference_method=method
+    )
+    fits = fits.loc[fits.model == "IMM"].assign(
+        model=model,
+        exponent_b=0.991277,
+        range_label="0\u2013\u221e s",
+        range_lower_seconds=0.0,
+        range_upper_seconds=np.nan,
+    )
+    figures = plot_growth_analysis(
+        curves,
+        fits,
+        metrics=("ADE",),
+        show=False,
+        plot_language=language,
+        plot_types=("power_fit",),
+    )
+    axis = _axis(figures, "power_fit")
+    title = (
+        "Analyse des Fehlerwachstums (ADE)"
+        if language == "de"
+        else "Error growth analysis (ADE)"
+    )
+    assert axis.figure._suptitle.get_text() == title
+    fitted = [line for line in axis.lines if line.get_linestyle() == "--"][0]
+    expected_label = (
+        r"Potenzfunktion ($b = 0{,}9913$)"
+        if language == "de"
+        else "Power function ($b = 0.9913$)"
+    )
+    assert fitted.get_label() == expected_label
+    assert model not in fitted.get_label()
+    assert to_hex(fitted.get_color()) == "#000000"
+    notes = "\n".join(text.get_text() for text in axis.figure.texts)
+    assert "\u221e" not in notes
+    assert "$R^2 = " in notes and "Fit-RMSE" in notes
+    expected = ("0{,}9877", "0{,}4568") if language == "de" else ("0.9877", "0.4568")
+    assert all(number in notes for number in expected)
+    equation_line = next(
+        index for index, line in enumerate(notes.splitlines()) if r"\widehat" in line
+    )
+    quality_line = next(
+        index for index, line in enumerate(notes.splitlines()) if "$R^2" in line
+    )
+    assert quality_line == equation_line + 1
+
+
+@pytest.mark.parametrize("kind", ("power_fit", "log_log"))
+@pytest.mark.parametrize("metric", ("ADE", "FDE", "RMSE", "POSITION_RMSE", "SIGMA_POS"))
+def test_fit_analysis_title_follows_metric_in_linear_and_log_plots(kind, metric):
+    curves, fits = _inputs()
+    curves = curves.loc[curves.model == "IMM"].copy()
+    curves[metric] = curves.ADE
+    fits = fits.loc[fits.model == "IMM"].assign(metric=metric)
+    figures = plot_growth_analysis(
+        curves,
+        fits,
+        metrics=(metric,),
+        show=False,
+        plot_types=(kind,),
+    )
+    axis = _axis(figures, kind)
+    title = axis.figure._suptitle.get_text()
+    assert title.startswith(
+        "Analyse des Unsicherheitswachstums"
+        if metric == "SIGMA_POS"
+        else "Analyse des Fehlerwachstums"
+    )
+    assert (
+        r"\sigma"
+        if metric == "SIGMA_POS"
+        else "RMSE"
+        if metric == "POSITION_RMSE"
+        else metric
+    ) in title
+
+
+@pytest.mark.parametrize(
+    "configured_label", ("0\u201310 s", "Full horizon", "0\u2013\u221e s")
+)
+def test_partial_fit_title_uses_actual_evaluated_times(configured_label):
+    curves, fits = _inputs()
+    curves = curves.loc[curves.model == "IMM"]
+    fits = fits.loc[fits.model == "IMM"].assign(range_label=configured_label)
+    figures = plot_growth_analysis(
+        curves,
+        fits,
+        metrics=("ADE",),
+        show=False,
+        plot_types=("power_fit",),
+        plot_range_index=1,
+    )
+    axis = _axis(figures, "power_fit")
+    assert (
+        axis.figure._suptitle.get_text()
+        == "Analyse des Fehlerwachstums (ADE) \u00b7 2\u20139 s"
+    )
+    assert "\u221e" not in "\n".join(text.get_text() for text in axis.figure.texts)
+
+
+@pytest.mark.parametrize(
+    "offset, omitted",
+    [(0.0, True), (2.592e-23, True), (-2.592e-23, True), (1e-9, False), (3.25, False)],
+)
+def test_negligible_offset_is_only_hidden_in_the_equation(offset, omitted):
+    curves, fits = _inputs()
+    curves = curves.loc[curves.model == "IMM"]
+    fits = fits.loc[fits.model == "IMM"].assign(offset_c=offset)
+    original_fits = fits.copy(deep=True)
+    original_curves = curves.copy(deep=True)
+    figures = plot_growth_analysis(
+        curves,
+        fits,
+        metrics=("ADE",),
+        show=False,
+        plot_types=("power_fit",),
+    )
+    axis = _axis(figures, "power_fit")
+    footer = next(
+        text.get_text() for text in axis.figure.texts if "$t$ in s" in text.get_text()
+    )
+    equation = footer.splitlines()[0]
+    assert (" + " not in equation) is omitted
+    if omitted and offset != 0:
+        assert r"\approx" in equation
+    fitted = [line for line in axis.lines if line.get_linestyle() == "--"][0]
+    np.testing.assert_array_equal(
+        fitted.get_ydata(), offset + fitted.get_xdata() ** 1.5
+    )
+    pd.testing.assert_frame_equal(fits, original_fits)
+    pd.testing.assert_frame_equal(curves, original_curves)
+
+
+def test_missing_fit_diagnostics_are_labeled_without_recomputing_scores():
+    curves, fits = _inputs()
+    fits = fits.drop(columns=["r_squared", "fit_rmse"])
+    figures = plot_growth_analysis(
+        curves,
+        fits,
+        metrics=("ADE",),
+        show=False,
+        plot_language="en",
+        plot_types=("power_fit",),
+    )
+    notes = "\n".join(
+        text.get_text() for text in _axis(figures, "power_fit").figure.texts
+    )
+    assert "$R^2$ = n/a" in notes
+    assert "Fit-RMSE = n/a" in notes
+
+
+def test_unused_model_fits_do_not_change_the_displayed_analysis():
+    curves, fits = _inputs()
+    curves = curves.loc[curves.model == "IMM"]
+    figures = plot_growth_analysis(
+        curves, fits, metrics=("ADE",), show=False, plot_types=("power_fit",)
+    )
+    axis = _axis(figures, "power_fit")
+    assert axis.figure._suptitle.get_text() == "Analyse des Fehlerwachstums (ADE)"
+    assert len(axis.lines) == 2
 
 
 def test_exact_fit_residuals_and_grouped_exponents():
