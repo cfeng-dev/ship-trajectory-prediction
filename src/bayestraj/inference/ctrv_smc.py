@@ -276,7 +276,8 @@ class SequentialMonteCarloCTRVFilter:
         )
         self.last_log_predictive_density = log_predictive_density
         self.predictive_log_density_history.append(log_predictive_density)
-        if self.processed_observation_count == 1 or measurement_covariance is not None:
+        if self.processed_observation_count == 1:
+            # The first interval propagates the initial motion prior directly.
             proposed_origins = ctrv_dynamics.transition_states(self.state_particles, dt)
             parameter_particles = self.parameter_particles
             with np.errstate(divide="ignore"):
@@ -289,12 +290,13 @@ class SequentialMonteCarloCTRVFilter:
                 parameter_particles,
                 base_log_weights,
                 log_proposal_correction,
-            ) = self._guided_proposal(
+            ) = self._observation_guided_proposal(
                 dt,
                 x_observed,
                 y_observed,
                 speed_process * process_time_scale,
                 turn_rate_process * process_time_scale,
+                measurement_covariance=measurement_covariance,
             )
             observation_noise, _, _ = _parameter_values(
                 parameter_particles,
@@ -414,25 +416,32 @@ class SequentialMonteCarloCTRVFilter:
             log_weighted_components = np.log(self.weights) + log_components
         return _logsumexp(log_weighted_components)
 
-    def _guided_proposal(
+    def _observation_guided_proposal(
         self,
         dt: float,
         x_observed: float,
         y_observed: float,
         speed_process_scale: np.ndarray,
         turn_rate_process_scale: np.ndarray,
+        *,
+        measurement_covariance: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Propose interval motion near the new fix and return log corrections."""
         base_states = self._forecast_origins().copy()
         observation_noise, _, _ = _parameter_values(
             self.parameter_particles,
         )
-        # Position fixes cannot identify heading while translation is below the
-        # observation scale. Restore its circular support before resampling can
-        # turn that numerical ancestry loss into a false physical certainty.
-        if np.median(base_states[:, _STATE_SPEED_INDEX]) * dt <= (
-            2.0 * np.median(observation_noise)
-        ):
+        observation_covariances = _measurement_covariances(
+            measurement_covariance, observation_noise
+        )
+        no_sensor_uncertainty = measurement_covariance is None or not np.any(
+            measurement_covariance
+        )
+        # Preserve legacy support restoration for position-only input. A noisy
+        # sensor fix must not discard heading information learned earlier.
+        if no_sensor_uncertainty and np.median(
+            base_states[:, _STATE_SPEED_INDEX]
+        ) * dt <= (2.0 * np.median(observation_noise)):
             base_states[:, _STATE_HEADING_INDEX] = self.generator.uniform(
                 -np.pi,
                 np.pi,
@@ -463,15 +472,13 @@ class SequentialMonteCarloCTRVFilter:
         prior_variances = np.column_stack(
             (speed_process_scale**2, turn_rate_process_scale**2)
         )
-        observation_variances = observation_noise**2
         innovation_covariances = np.einsum(
             "nij,nj,nkj->nik",
             position_jacobians,
             prior_variances,
             position_jacobians,
         )
-        innovation_covariances[:, 0, 0] += observation_variances
-        innovation_covariances[:, 1, 1] += observation_variances
+        innovation_covariances += observation_covariances
         innovation_inverses, _ = _invert_two_by_two_matrices(innovation_covariances)
         gains = np.einsum(
             "ni,nji,njk->nik",
@@ -744,14 +751,16 @@ def _validate_measurement_covariance(measurement_covariance: np.ndarray) -> np.n
 
 
 def _measurement_covariances(
-    measurement_covariance: np.ndarray,
+    measurement_covariance: np.ndarray | None,
     observation_noise: np.ndarray,
 ) -> np.ndarray:
-    """Add each particle's residual position variance to a sensor covariance."""
-    covariances = np.broadcast_to(
-        measurement_covariance,
-        (observation_noise.size, 2, 2),
-    ).copy()
+    """Combine optional sensor covariance with each particle's residual variance."""
+    shape = (observation_noise.size, 2, 2)
+    covariances = (
+        np.zeros(shape)
+        if measurement_covariance is None
+        else np.broadcast_to(measurement_covariance, shape).copy()
+    )
     covariances[:, 0, 0] += observation_noise**2
     covariances[:, 1, 1] += observation_noise**2
     return covariances

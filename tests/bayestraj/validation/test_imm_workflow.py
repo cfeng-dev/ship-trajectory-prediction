@@ -116,8 +116,10 @@ def test_imm_header_uses_internal_defaults_and_keeps_diagnostics(
     pd.testing.assert_frame_equal(table, original)
 
 
+@pytest.mark.parametrize("identifiers", [True, False])
+@pytest.mark.parametrize("supplied_covariance", [True, False])
 def test_imm_associated_evaluation_uses_covariances_and_evaluation_only_reference(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, identifiers, supplied_covariance
 ):
     workflow = importlib.import_module("bayestraj.validation.imm_workflow")
     path = tmp_path / "associated.csv"
@@ -135,6 +137,10 @@ def test_imm_associated_evaluation_uses_covariances_and_evaluation_only_referenc
             "ground_truth_y": [0.0] * 4,
         }
     )
+    if not identifiers:
+        data = data.drop(columns=["cycle_counter", "detection_id"])
+    if not supplied_covariance:
+        data = data.drop(columns=["cov_xx", "cov_xy", "cov_yy"])
     measurements = []
 
     class Tracker:
@@ -178,7 +184,13 @@ def test_imm_associated_evaluation_uses_covariances_and_evaluation_only_referenc
             prediction_count=2,
             max_windows=2,
             show_rolling_diagnostics_plot=False,
-            argv=["--observations", "2", "--no-plot"],
+            argv=[
+                "--observations",
+                "2",
+                "--no-plot",
+                "--measurement-noise-std-m",
+                "0.7",
+            ],
         )[0]
 
     before = evaluate()
@@ -190,7 +202,10 @@ def test_imm_associated_evaluation_uses_covariances_and_evaluation_only_referenc
         [item[1] for item in measurements[:3]],
         [[10.0, -4.0], [12.0, -4.0], [16.0, -4.0]],
     )
-    np.testing.assert_array_equal(measurements[0][2], [[2.0, 0.25], [0.25, 1.0]])
+    np.testing.assert_allclose(
+        measurements[0][2],
+        [[2.0, 0.25], [0.25, 1.0]] if supplied_covariance else np.eye(2) * 0.49,
+    )
     np.testing.assert_array_equal(before["x_actual"], [26.0, 28.0, 28.0])
     np.testing.assert_array_equal(
         before[["x_median", "y_median"]], after[["x_median", "y_median"]]
@@ -264,6 +279,16 @@ def test_shared_imm_cli_rejects_nonpositive_counts(flag, value):
         _parse([flag, value])
 
 
+@pytest.mark.parametrize("value", ["-1", "nan", "inf"])
+def test_imm_cli_rejects_invalid_measurement_noise(value):
+    with pytest.raises(ValueError, match="measurement_noise_std_m"):
+        _parse(["--measurement-noise-std-m", value])
+
+
+def test_imm_cli_accepts_explicit_measurement_noise():
+    assert _parse(["--measurement-noise-std-m", "0.7"]).measurement_noise_std_m == 0.7
+
+
 @pytest.mark.parametrize("use_defaults", [False, True])
 @pytest.mark.parametrize("stream", [False, True])
 def test_shared_imm_workflow_preserves_scoring_and_seed_without_trajectory_plots(
@@ -288,6 +313,7 @@ def test_shared_imm_workflow_preserves_scoring_and_seed_without_trajectory_plots
         workflow.imm_adapter, "forecast_position_medians", timed_medians
     )
     options = cli.IMMEvaluationOptions(1, 2, 2, 1, True)
+    monkeypatch.setattr(workflow.br24, "is_br24_tracking_input", lambda _: True)
     data_file, backend = tmp_path / "radar.csv", tmp_path / "backend.py"
     cycles = tuple(
         SimpleNamespace(

@@ -4,9 +4,163 @@ import copy
 
 import numpy as np
 import pytest
+from scipy.stats import multivariate_normal, norm
 
 import bayestraj.inference.ctrv_smc as smc
 import bayestraj.models.bayesian_ctrv as ctrv_model
+
+
+def _straight_proposal_filter(*, particle_count=8, speed=18.0):
+    states = np.broadcast_to(
+        np.array([0.0, 0.0, speed, 0.0, 0.0]), (particle_count, 5)
+    ).copy()
+    return smc.SequentialMonteCarloCTRVFilter(
+        config=smc.SequentialMonteCarloCTRVConfig(
+            particle_count=particle_count,
+            posterior_draw_count=particle_count,
+            resample_ess_fraction=0.01,
+        ),
+        parameter_particles=np.log(
+            np.broadcast_to(np.array([0.5, 1.0, 0.1]), (particle_count, 3)).copy()
+        ),
+        state_particles=states.copy(),
+        weights=np.full(particle_count, 1.0 / particle_count),
+        generator=np.random.default_rng(42),
+        last_observation_time_seconds=0.0,
+        processed_observation_count=2,
+        forecast_origin_particles=states.copy(),
+    )
+
+
+@pytest.mark.parametrize(
+    "covariance", [None, np.zeros((2, 2)), np.array([[4.0, 1.0], [1.0, 2.0]])]
+)
+def test_guided_update_is_used_with_or_without_sensor_covariance(
+    monkeypatch, covariance
+):
+    original = smc.SequentialMonteCarloCTRVFilter._observation_guided_proposal
+    calls = []
+
+    def record(self, *args, **kwargs):
+        calls.append(kwargs.get("measurement_covariance"))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        smc.SequentialMonteCarloCTRVFilter, "_observation_guided_proposal", record
+    )
+    online_filter = _straight_proposal_filter(particle_count=128)
+    online_filter.update(1.0, 20.0, 0.0, measurement_covariance=covariance)
+    assert len(calls) == 1
+    if covariance is None:
+        assert calls[0] is None
+    else:
+        np.testing.assert_array_equal(calls[0], covariance)
+    assert np.isfinite(online_filter.weights).all()
+    assert online_filter.weights.sum() == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("cross_covariance", (0.0, 1.0, -1.0))
+def test_observation_guided_proposal_matches_correlated_gaussian_conditioning_and_density_correction(
+    monkeypatch, cross_covariance
+):
+    online_filter = _straight_proposal_filter()
+    covariance = np.array([[4.0, cross_covariance], [cross_covariance, 2.0]])
+    captured = {}
+
+    def sample(means, covariances, _generator):
+        captured["means"] = means.copy()
+        captured["covariances"] = covariances.copy()
+        return means + np.array([0.3, 0.04])
+
+    monkeypatch.setattr(smc, "_sample_two_dimensional_gaussians", sample)
+    origins, parameters, base_log_weights, correction = (
+        online_filter._observation_guided_proposal(
+            1.0,
+            20.0,
+            0.0,
+            np.ones(8),
+            np.full(8, 0.1),
+            measurement_covariance=covariance,
+        )
+    )
+    # At straight motion, the position Jacobian is diag(1, 10); J Q J.T = I.
+    sensor_covariance = covariance + 0.5**2 * np.eye(2)
+    innovation_covariance = np.eye(2) + sensor_covariance
+    inverse = np.linalg.inv(innovation_covariance)
+    motion_scale = np.diag([1.0, 0.1])
+    expected_mean = np.array([18.0, 0.0]) + motion_scale @ inverse @ np.array(
+        [2.0, 0.0]
+    )
+    expected_covariance = motion_scale @ (np.eye(2) - inverse) @ motion_scale
+    np.testing.assert_allclose(
+        captured["means"], np.tile(expected_mean, (8, 1)), atol=1e-12
+    )
+    np.testing.assert_allclose(
+        captured["covariances"], np.tile(expected_covariance, (8, 1, 1)), atol=1e-12
+    )
+    motion = origins[:, [2, 4]]
+    reflected = motion.copy()
+    reflected[:, 0] *= -1.0
+    prior = np.logaddexp(
+        norm.logpdf(motion[:, 0], 18.0, 1.0), norm.logpdf(-motion[:, 0], 18.0, 1.0)
+    )
+    prior += norm.logpdf(motion[:, 1], 0.0, 0.1)
+    proposal = np.logaddexp(
+        multivariate_normal.logpdf(motion, mean=expected_mean, cov=expected_covariance),
+        multivariate_normal.logpdf(
+            reflected, mean=expected_mean, cov=expected_covariance
+        ),
+    )
+    ancestor_density = multivariate_normal.logpdf(
+        [20.0, 0.0], mean=[18.0, 0.0], cov=innovation_covariance
+    )
+    np.testing.assert_allclose(
+        correction, prior - proposal - ancestor_density, atol=1e-10
+    )
+    np.testing.assert_array_equal(base_log_weights, np.zeros(8))
+    np.testing.assert_array_equal(parameters, online_filter.parameter_particles)
+
+
+@pytest.mark.parametrize("speed", (18.0, 0.2))
+def test_zero_sensor_covariance_matches_the_standard_guided_update(speed):
+    standard = _straight_proposal_filter(particle_count=128, speed=speed)
+    with_covariance = copy.deepcopy(standard)
+    standard.update(1.0, speed + 0.2, 0.0)
+    with_covariance.update(
+        1.0, speed + 0.2, 0.0, measurement_covariance=np.zeros((2, 2))
+    )
+    np.testing.assert_allclose(
+        with_covariance.forecast_origin_particles,
+        standard.forecast_origin_particles,
+        atol=1e-12,
+    )
+    np.testing.assert_allclose(
+        with_covariance.parameter_particles, standard.parameter_particles, atol=1e-12
+    )
+    np.testing.assert_allclose(with_covariance.weights, standard.weights, atol=1e-12)
+    assert with_covariance.last_log_predictive_density == pytest.approx(
+        standard.last_log_predictive_density
+    )
+
+
+@pytest.mark.parametrize(
+    "speed, covariance",
+    [(1.0, np.eye(2) * 25.0), (5.0, np.diag([100.0, 0.01]))],
+)
+def test_guided_noisy_sensor_preserves_previously_learned_heading(speed, covariance):
+    online_filter = _straight_proposal_filter(particle_count=512, speed=speed)
+    online_filter.processed_observation_count = 200
+    online_filter.parameter_particles = np.log(np.tile([0.1, 0.01, 0.0001], (512, 1)))
+    online_filter.update(1.0, speed, 0.0, measurement_covariance=covariance)
+    origins = online_filter.forecast_origin_particles
+    heading_alignment = np.abs(
+        np.sum(online_filter.weights * np.exp(1j * origins[:, 3]))
+    )
+    assert heading_alignment > 0.9999
+    assert np.sum(online_filter.weights[abs(origins[:, 3]) > np.pi / 2]) < 0.001
+    assert np.sum(online_filter.weights * origins[:, 0]) == pytest.approx(
+        speed, abs=0.05
+    )
 
 
 def test_smc_config_has_comparable_particle_filter_defaults():
@@ -179,7 +333,9 @@ def test_smc_keeps_the_regular_update_when_predictive_density_is_supported():
     assert not hasattr(online_filter, "reinitialization_count")
 
 
-def test_smc_predictive_log_density_is_recorded_before_guided_proposal(monkeypatch):
+def test_smc_predictive_log_density_is_recorded_before_observation_guided_proposal(
+    monkeypatch,
+):
     particle_count = 4
     state_particles = np.broadcast_to(
         np.array([0.0, 0.0, 1.0, 0.0, 0.0]),
@@ -210,7 +366,9 @@ def test_smc_predictive_log_density_is_recorded_before_guided_proposal(monkeypat
     baseline = make_filter()
     baseline.update(1.0, 1.0, 2.0)
 
-    def distorted_guided_proposal(self, dt, x_observed, y_observed, *_scales):
+    def distorted_observation_guided_proposal(
+        self, dt, x_observed, y_observed, *_scales, **_options
+    ):
         proposed_origins = np.full_like(self.state_particles, 100.0)
         return (
             proposed_origins,
@@ -221,8 +379,8 @@ def test_smc_predictive_log_density_is_recorded_before_guided_proposal(monkeypat
 
     monkeypatch.setattr(
         smc.SequentialMonteCarloCTRVFilter,
-        "_guided_proposal",
-        distorted_guided_proposal,
+        "_observation_guided_proposal",
+        distorted_observation_guided_proposal,
     )
     modified = make_filter()
     modified.update(1.0, 1.0, 2.0)
@@ -412,7 +570,12 @@ def test_smc_update_propagates_current_motion_before_evolving_next_motion():
     assert not np.allclose(online_filter.state_particles[:, 2], [2.0, 4.0])
 
 
-def test_smc_guided_update_recovers_turn_after_particle_collapse():
+@pytest.mark.parametrize(
+    "measurement_covariance", [None, np.array([[0.01, 0.003], [0.003, 0.02]])]
+)
+def test_smc_guided_update_recovers_turn_after_particle_collapse(
+    measurement_covariance,
+):
     particle_count = 512
     straight_state = np.array([0.0, 0.0, 2.0, 0.0, 0.0])
     state_particles = np.broadcast_to(
@@ -442,6 +605,7 @@ def test_smc_guided_update_recovers_turn_after_particle_collapse():
         2.0,
         2.0 * np.sin(1.0),
         2.0 * (1.0 - np.cos(1.0)),
+        measurement_covariance=measurement_covariance,
     )
 
     origins = online_filter.forecast_origin_particles

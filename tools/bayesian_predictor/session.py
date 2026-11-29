@@ -16,7 +16,6 @@ from threading import Condition, Thread
 from bayestraj.inference.ctrv_smc import SequentialMonteCarloCTRVConfig
 from bayestraj.models.bayesian_ctrv import BayesianCTRVPriors
 from bayestraj.observations.br24 import (
-    is_br24_associated_input,
     is_br24_tracking_input,
 )
 
@@ -48,9 +47,7 @@ class AnalysisEvent:
 
 def prepare_analysis(settings: AnalysisSettings):
     """Load the selected route and construct its persistent posterior loader."""
-    if is_br24_tracking_input(settings.data_file) or is_br24_associated_input(
-        settings.data_file
-    ):
+    if is_br24_tracking_input(settings.data_file):
         return dashboard.create_br24_radar_dashboard_loader(
             settings.data_file,
             experiment=settings.experiment,

@@ -41,6 +41,7 @@ FORECAST_SUMMARY_FILENAME = "forecast_steps_summary.csv"
 METADATA_REPLACE_ATTEMPTS = 8
 COMPACT_FORMAT = "forecast_metrics_v1"
 COMPACT_METRIC_COLUMNS = (
+    "reference_source",
     "inference_method",
     "configured_observation_count",
     "observation_count",
@@ -98,6 +99,7 @@ def _forecast_metric_rows(
     first = table.iloc[0]
     rows = pd.DataFrame(index=np.arange(len(counts)), columns=columns)
     for field in (
+        "reference_source",
         "inference_method",
         "observation_count",
         "window_index",
@@ -576,6 +578,7 @@ def run_imm_prediction_horizon_evaluation(
     parser.add_argument("--max-windows", type=int, default=max_windows)
     parser.add_argument("--seed", type=int, default=forecast_seed)
     parser.add_argument("--stride", type=int, default=stride)
+    parser.add_argument("--measurement-noise-std-m", type=float, default=0.0)
     cli.add_student_t_scores_argument(parser)
     arguments = parser.parse_args(argv)
     counts = _prediction_counts(arguments.prediction_counts)
@@ -586,6 +589,10 @@ def run_imm_prediction_horizon_evaluation(
         raise ValueError("stride must not exceed the maximum prediction count.")
     forecast_seed = numeric_validation.validate_non_negative_integer(
         "forecast_seed", arguments.seed
+    )
+    measurement_noise_std_m = numeric_validation.validate_non_negative_finite(
+        "measurement_noise_std_m",
+        arguments.measurement_noise_std_m,
     )
     if not 0 < credible_interval < 1:
         raise ValueError("credible_interval must lie between zero and one.")
@@ -598,6 +605,7 @@ def run_imm_prediction_horizon_evaluation(
         max_windows=arguments.max_windows,
         show_plot=False,
         student_t_scores=arguments.student_t_scores,
+        measurement_noise_std_m=measurement_noise_std_m,
     )
     workflow_options = dict(
         data_file=data_file,
@@ -609,6 +617,7 @@ def run_imm_prediction_horizon_evaluation(
     context = {
         "data_file": str(Path(data_file).resolve()),
         "inference_seed": forecast_seed,
+        "measurement_noise_std_m": measurement_noise_std_m,
         "position_noise_std_m": 0.0,
         "position_noise_seed": None,
         "credible_interval": credible_interval,

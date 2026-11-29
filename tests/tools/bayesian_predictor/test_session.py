@@ -148,7 +148,15 @@ def test_br24_runtime_counts_update_and_forecast_and_survives_cache(
         inference_method=method,
         prediction_count=str(prediction_count),
     )
-    _, _, _, load = prepare_analysis(parse_settings(values).analysis)
+    settings = parse_settings(values).analysis
+    _, _, _, load = dashboard.create_br24_radar_dashboard_loader(
+        path,
+        experiment=settings.experiment,
+        priors=settings.priors,
+        smc_config=settings.smc_config,
+        vi_config=settings.vi_config,
+        mcmc_config=settings.mcmc_config,
+    )
     update = load(2)
     assert update.fit_runtime_seconds == pytest.approx(2.0 + 3.0 * prediction_count)
     completed_at = clock.value
@@ -251,7 +259,9 @@ def test_associated_br24_preserves_covariances_and_ignores_reference(
             np.testing.assert_array_equal(
                 second.radar_measurement_covariance, [[3.0, 0.4], [0.4, 2.0]]
             )
-            np.testing.assert_array_equal(trajectory.reference_time_seconds, data.time)
+            np.testing.assert_array_equal(
+                trajectory.reference_time_seconds, data.time - data.time.iloc[0]
+            )
             np.testing.assert_array_equal(
                 trajectory.reference_x, data.x + reference_offset
             )
@@ -273,12 +283,12 @@ def test_associated_br24_preserves_covariances_and_ignores_reference(
             np.testing.assert_array_equal(
                 second.measurement_covariance, [[3.0, 0.4], [0.4, 2.0]]
             )
-            np.testing.assert_array_equal(store.times, data.time)
+            np.testing.assert_array_equal(store.times, data.time - data.time.iloc[0])
             np.testing.assert_array_equal(
                 store.reference.x_meters, data.x + reference_offset
             )
             np.testing.assert_array_equal(calls[-1][1], [11.0, -3.0])
-            assert calls[-1][0] == 102.5
+            assert calls[-1][0] == 2.5
             results.append(second.tracked_positions)
     np.testing.assert_array_equal(*results)
 
@@ -1076,6 +1086,132 @@ def test_worker_surfaces_inference_update_failure(analysis):
     finally:
         worker.close()
         worker.join(5)
+
+
+@pytest.mark.parametrize("supplied_covariance", [False, True])
+def test_optional_radar_identifiers_do_not_change_position_csv_smc(
+    tmp_path, supplied_covariance
+):
+    data = pd.DataFrame(
+        {
+            "time": [100.0, 100.5, 102.0, 103.0],
+            "x": [1.0, 1.5, 3.0, 4.0],
+            "y": [0.0, 0.1, 0.3, 0.6],
+        }
+    )
+    if supplied_covariance:
+        data = data.assign(cov_xx=2.0, cov_xy=0.4, cov_yy=1.0)
+    forecasts = []
+    for identifiers in (False, True):
+        path = tmp_path / f"positions_{identifiers}.csv"
+        current = (
+            data.assign(cycle_counter=[4, 5, 8, 9], detection_id=17)
+            if identifiers
+            else data
+        )
+        current.to_csv(path, index=False)
+        values = default_form_values()
+        values["data"].update(
+            data_file=str(path), inference_method="smc", prediction_count="1"
+        )
+        values["smc"].update(particle_count="32", posterior_draw_count="20")
+        _, _, _, load = prepare_analysis(parse_settings(values).analysis)
+        forecasts.append(load(3).forecast.posterior_positions)
+    np.testing.assert_array_equal(*forecasts)
+
+
+@pytest.mark.parametrize("method", ["vi", "mcmc"])
+def test_position_csv_prior_retains_supplied_covariance(method):
+    from bayestraj.models.bayesian_ctrv import BayesianCTRVPriors
+
+    data = pd.DataFrame(
+        {
+            "time": [100.0, 100.5, 102.0, 103.0],
+            "x": [1.0, 1.5, 3.0, 4.0],
+            "y": [0.0, 0.1, 0.3, 0.6],
+            "cov_xx": 20.0,
+            "cov_xy": 3.0,
+            "cov_yy": 10.0,
+            "cycle_counter": [4, 5, 8, 9],
+            "detection_id": 17,
+        }
+    )
+    priors = BayesianCTRVPriors()
+    experiment = dashboard.PosteriorDashboardConfig(
+        start_index=0,
+        maximum_observation_count=None,
+        position_noise_std_m=0.0,
+        position_noise_seed=2026,
+        inference_seed=42,
+        inference_method=method,
+        prediction_count=1,
+        batch_observation_count=7,
+    )
+    load = dashboard.create_posterior_dashboard_loader(
+        data,
+        experiment=experiment,
+        priors=priors,
+        vi_config={"draws": 32},
+        mcmc_config={"chains": 1, "iter_sampling": 32},
+        smc_config=None,
+    )[-1]
+    prior = dashboard.BR24BayesianRadarTracker.initialize_position(
+        0.0,
+        np.array([1.0, 0.0]),
+        np.array([[20.0, 3.0], [3.0, 10.0]]),
+        inference_method=method,
+        priors=priors,
+        observation_count=7,
+        vi_config={"draws": 32},
+        mcmc_config={"draws": 32},
+        seed=experiment.inference_seed,
+    )
+    expected = prior.filter.forecast([0.5], seed=1_000_000 + experiment.inference_seed)
+    update = load(1)
+    np.testing.assert_array_equal(
+        update.forecast.posterior_positions,
+        np.stack(
+            (
+                expected.stan_variable("x_prediction"),
+                expected.stan_variable("y_prediction"),
+            ),
+            axis=-1,
+        ),
+    )
+    assert update.associated_input and update.radar_detection_id == 17
+
+
+def test_raw_imm_detection_status_remains_accepted(tmp_path):
+    from imm_predictor import player
+
+    from bayestraj.observations import br24
+
+    if not br24._IMM_IMPLEMENTATION_PATH.is_file():
+        pytest.skip("Optional IMM backend unavailable")
+    path = tmp_path / "radar.csv"
+    pd.DataFrame(
+        {
+            "time": [0.0, 1.0, 2.0],
+            "cycle_counter": [1, 2, 3],
+            "sensor_x": 0.0,
+            "sensor_y": 0.0,
+            "sensor_yaw": 0.0,
+            "detection_id": 1,
+            "range": 10.0,
+            "azimuth": 0.0,
+            "std_range": 2.0,
+            "std_azimuth": 0.1,
+            "x_relative": 10.0,
+            "y_relative": 0.0,
+        }
+    ).to_csv(path, index=False)
+    store = player.IMMPlaybackStore(
+        player.IMMPlayerConfig(data_file=path, prediction_count=0)
+    )
+    stage = store.stage_for(2)
+    assert stage.detection_id == 1
+    assert not stage.associated_input
+    assert stage.association_status == "accepted"
 
 
 def test_worker_logs_complete_failure_traceback_and_analysis_context(analysis, caplog):

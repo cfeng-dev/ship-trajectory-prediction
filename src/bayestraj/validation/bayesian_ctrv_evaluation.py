@@ -35,6 +35,7 @@ _DEFAULT_OUTPUT = _DefaultOutput()
 
 # Stable union of shared forecast fields and all method-specific diagnostics.
 PREDICTION_CSV_COLUMNS = (
+    "reference_source",
     "window_index",
     "window_start_index",
     "forecast_start_index",
@@ -292,16 +293,13 @@ def run_observation_count_evaluation(
     except ValueError as error:
         parser.error(str(error))
 
-    associated_input = workflow.br24_observations.is_br24_associated_input(
-        data_file
-    ) and not workflow.br24_observations.is_br24_tracking_input(data_file)
-    cycles = (
-        workflow.br24_observations.read_br24_associated_input(data_file)
-        if associated_input
-        else workflow.br24_observations.read_br24_tracking_input(data_file)
+    sample_count = (
+        len(workflow.br24_observations.read_br24_tracking_input(data_file))
+        if workflow.br24_observations.is_br24_tracking_input(data_file)
+        else len(workflow.observations_io.read_position_trajectory(data_file))
     )
     windows = rolling.build_online_forecast_specs(
-        len(cycles),
+        sample_count,
         initial_observation_count=workflow.EVALUATION_START_OBSERVATION_COUNT,
         prediction_count=experiment.prediction_count,
         stride=experiment.stride,

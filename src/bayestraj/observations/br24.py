@@ -12,11 +12,11 @@ from scipy.stats import chi2
 
 from bayestraj.paths import project_path
 
+from . import io as observations_io
 from .coordinates import (
     calculate_motion_from_positions,
     calculate_signed_turn_rate_from_yaw,
 )
-from .position import validate_measurement_covariances
 
 ASSOCIATION_GATE_NIS = float(chi2.ppf(0.99, df=2))
 _AZIMUTH_STANDARD_DEVIATION_INFLATION_RAD = np.deg2rad(0.5)
@@ -74,7 +74,7 @@ class BR24AssociatedMeasurement:
 
     time_seconds: float
     cycle_counter: int
-    detection_id: int
+    detection_id: int | None
     position: np.ndarray
     measurement_covariance: np.ndarray
 
@@ -83,7 +83,10 @@ def read_br24_associated_input(
     csv_path: str | Path,
 ) -> tuple[BR24AssociatedMeasurement, ...]:
     """Read selected fixes without interpolation, time normalization or association."""
-    data = _read_csv_with_columns(csv_path, required=_OUTPUT_COLUMNS)
+    data = observations_io.read_position_trajectory(csv_path)
+    missing = [name for name in _OUTPUT_COLUMNS if name not in data]
+    if missing:
+        raise ValueError(f"Missing required CSV columns: {missing}")
     _validate_finite_columns(data, _OUTPUT_COLUMNS, source="BR24 associated input")
     for name in ("cycle_counter", "detection_id"):
         _validate_integral_column(data, name, source="BR24 associated input")
@@ -95,11 +98,7 @@ def read_br24_associated_input(
     )
     if np.any(np.diff(data["cycle_counter"]) <= 0):
         raise ValueError("BR24 associated input must have one fix per cycle.")
-    covariances = np.empty((len(data), 2, 2))
-    covariances[:, 0, 0] = data["cov_xx"]
-    covariances[:, 0, 1] = covariances[:, 1, 0] = data["cov_xy"]
-    covariances[:, 1, 1] = data["cov_yy"]
-    covariances = validate_measurement_covariances(covariances, count=len(data))
+    covariances = observations_io.position_measurement_covariances(data)
     fixes = []
     for index, row in data.iterrows():
         position = np.array([row["x"], row["y"]], dtype=float)
@@ -114,6 +113,28 @@ def read_br24_associated_input(
             )
         )
     return tuple(fixes)
+
+
+def position_trajectory_reference(data):
+    """Adapt separate position/reference columns to the existing tracking view."""
+    supplied = "ground_truth_x" in data
+    motion = {
+        quantity: next(
+            (data[name].to_numpy(dtype=float) for name in names if name in data), None
+        )
+        for quantity, names in observations_io.REFERENCE_MOTION_COLUMNS.items()
+    }
+    return BR24TrackingReference(
+        cycle_counters=data["cycle_counter"].to_numpy(dtype=int)
+        if "cycle_counter" in data
+        else np.arange(1, len(data) + 1),
+        time_seconds=data["time"].to_numpy(dtype=float),
+        x_meters=data["ground_truth_x" if supplied else "x"].to_numpy(dtype=float),
+        y_meters=data["ground_truth_y" if supplied else "y"].to_numpy(dtype=float),
+        yaw_rad=motion["heading"],
+        velocity_mps=motion["speed"],
+        turn_rate_rad_s=motion["turn_rate"],
+    )
 
 
 @dataclass(frozen=True, slots=True)

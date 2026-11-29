@@ -9,6 +9,7 @@ import pandas as pd
 
 import bayestraj.inference.imm_adapter as imm_adapter
 import bayestraj.observations.br24 as br24
+import bayestraj.observations.io as observations_io
 import bayestraj.validation.cli as cli
 import bayestraj.validation.metrics as metrics
 import bayestraj.validation.reporting as reporting
@@ -104,17 +105,31 @@ def run_imm_evaluation(
     data_file = Path(data_file)
     imm_python = Path(imm_python)
     tracker_type = _load_optional_imm_tracker(imm_python)
-    associated_input = (
-        data_file.is_file()
-        and not br24.is_br24_tracking_input(data_file)
-        and br24.is_br24_associated_input(data_file)
-    )
-    cycles = (
-        br24.read_br24_associated_input(data_file)
-        if associated_input
-        else br24.read_br24_tracking_input(data_file)
-    )
-    reference = br24.read_br24_tracking_reference(data_file)
+    associated_input = not br24.is_br24_tracking_input(data_file)
+    reference_source = "ground_truth"
+    if associated_input:
+        data = observations_io.read_position_trajectory(data_file)
+        covariances = observations_io.position_measurement_covariances(
+            data,
+            fallback_std_m=options.measurement_noise_std_m,
+        )
+        reference = br24.position_trajectory_reference(data)
+        cycles = tuple(
+            br24.BR24AssociatedMeasurement(
+                float(row["time"]),
+                int(reference.cycle_counters[index]),
+                int(row["detection_id"]) if "detection_id" in data else None,
+                np.array([row["x"], row["y"]]),
+                covariances[index],
+            )
+            for index, row in data.iterrows()
+        )
+        reference_source = (
+            "ground_truth" if "ground_truth_x" in data else "observations"
+        )
+    else:
+        cycles = br24.read_br24_tracking_input(data_file)
+        reference = br24.read_br24_tracking_reference(data_file)
     if reference is None:
         raise ValueError("IMM evaluation requires ground_truth_* columns.")
     _validate_reference_alignment(cycles, reference)
@@ -164,6 +179,7 @@ def run_imm_evaluation(
         window_count=len(windows),
         initial_detection_id=initial_detection_id,
         associated_input=associated_input,
+        reference_source=reference_source,
     )
     for number, specification in enumerate(windows, start=1):
         fit_runtime_started = time.perf_counter()
@@ -205,6 +221,7 @@ def run_imm_evaluation(
             forecast_origin_position=tracker.estimated_position,
             forecast_runtime_seconds=forecast_runtime_seconds,
         )
+        table["reference_source"] = reference_source
         if on_forecast is not None:
             on_forecast(table)
         if retain_predictions:
@@ -431,11 +448,17 @@ def _summarize_predictions(predictions: pd.DataFrame) -> IMMRollingSummary:
 
 
 def _print_configuration(
-    options, *, data_file, window_count, initial_detection_id, associated_input=False
+    options,
+    *,
+    data_file,
+    window_count,
+    initial_detection_id,
+    associated_input=False,
+    reference_source="ground_truth",
 ) -> None:
     """Print data and model choices before starting the online tracker."""
     print("=" * 72)
-    print("Python IMM BR24 Radar Rolling Evaluation")
+    print("Python IMM Rolling Evaluation")
     print("=" * 72)
     print(
         reporting.format_aligned_rows(
@@ -443,7 +466,7 @@ def _print_configuration(
                 ("Data file", str(data_file)),
                 (
                     "Trajectory schema",
-                    "associated BR24 Cartesian fixes with evaluation labels"
+                    "local Cartesian position observations"
                     if associated_input
                     else "raw BR24 radar cycles with evaluation labels",
                 ),
@@ -454,7 +477,7 @@ def _print_configuration(
                 ("Prediction horizon", str(options.prediction_count)),
                 ("Stride", str(options.stride)),
                 ("Forecast origins", str(window_count)),
-                ("Reference labels", "evaluation only"),
+                ("Evaluation reference", reference_source),
                 ("Point forecast", "fused IMM mean"),
                 ("Uncertainty", "IMM Gaussian position covariance"),
             )

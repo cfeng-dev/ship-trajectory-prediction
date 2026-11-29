@@ -2499,7 +2499,10 @@ def test_online_forecast_uses_only_selected_prefix_and_preserves_filter(method):
 
 
 @pytest.mark.parametrize("method", ["vi", "mcmc"])
-def test_batch_forecast_extracts_latent_draws_and_limits_horizon(method):
+@pytest.mark.parametrize("supplied_covariance", [False, True])
+def test_batch_forecast_extracts_latent_draws_and_limits_horizon(
+    method, supplied_covariance
+):
     dashboard = _load_dashboard_module()
     calls = []
 
@@ -2511,6 +2514,11 @@ def test_batch_forecast_extracts_latent_draws_and_limits_horizon(method):
             return super().stan_variable(name, **options)
 
     def fit_batch(window, **options):
+        if supplied_covariance and not calls:
+            np.testing.assert_array_equal(
+                options["position_observations"].measurement_covariances[:, 0, 0],
+                np.arange(1, 11),
+            )
         calls.append(
             bayesian_model.build_stan_data(
                 window,
@@ -2540,8 +2548,11 @@ def test_batch_forecast_extracts_latent_draws_and_limits_horizon(method):
         prediction_sample_count=0,
         batch_observation_count=10,
     )
+    data = _dashboard_trajectory_data(15)
+    if supplied_covariance:
+        data = data.assign(cov_xx=np.arange(15), cov_xy=0.0, cov_yy=2.0)
     trajectory, maximum, _, load = dashboard.create_posterior_dashboard_loader(
-        _dashboard_trajectory_data(15),
+        data,
         experiment=experiment,
         priors=bayesian_model.BayesianCTRVPriors(),
         vi_config={},
@@ -4003,7 +4014,7 @@ def test_dashboard_runner_uses_configured_inference_loader(monkeypatch):
 
     monkeypatch.setattr(
         dashboard.observations_io,
-        "read_processed_trajectory",
+        "read_position_trajectory",
         lambda _data_file: trajectory_data,
     )
 

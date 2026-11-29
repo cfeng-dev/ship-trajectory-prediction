@@ -90,9 +90,7 @@ def run_bayesian_ctrv_evaluation(
         priors,
         turn_rate_prior_abs_rate_deg_s=options.turn_rate_prior_abs_rate_deg_s,
     )
-    if br24_observations.is_br24_tracking_input(
-        data_file
-    ) or br24_observations.is_br24_associated_input(data_file):
+    if br24_observations.is_br24_tracking_input(data_file):
         _, radar_vi_config = inference.select_inference_config(
             "batch",
             "vi",
@@ -208,6 +206,14 @@ def _run_evaluation(
         windows = windows[:max_windows]
 
     route_x, route_y = _prepare_route_coordinates(trajectory_data)
+    reference_data = trajectory_data.copy()
+    reference_data["x"], reference_data["y"] = route_x, route_y
+    route_covariances = observations_io.position_measurement_covariances(
+        trajectory_data
+    )
+    reference_source = (
+        "ground_truth" if "ground_truth_x" in trajectory_data else "observations"
+    )
     route_time_seconds = _prepare_route_time_seconds(trajectory_data)
     route_noise_x, route_noise_y = _simulate_route_position_noise(
         len(trajectory_data),
@@ -222,6 +228,7 @@ def _run_evaluation(
     print("=" * 72)
     print(f"Data file             : {data_file}")
     print("Trajectory schema     : local time,x,y")
+    print(f"Evaluation reference  : {reference_source}")
     print("Model                 : Bayesian CTRV")
     print(f"Inference mode        : {inference_mode.upper()}")
     print(f"Inference method      : {inference_method.upper()}")
@@ -280,8 +287,8 @@ def _run_evaluation(
 
     prediction_tables = []
     online_filter = None
-    noisy_route_x = route_x + route_noise_x
-    noisy_route_y = route_y + route_noise_y
+    noisy_route_x = trajectory_data["x"].to_numpy(dtype=float) + route_noise_x
+    noisy_route_y = trajectory_data["y"].to_numpy(dtype=float) + route_noise_y
     if online_mode and windows:
         online_filter = smc_model.SequentialMonteCarloCTRVFilter.initialize(
             route_time_seconds[:1],
@@ -290,6 +297,11 @@ def _run_evaluation(
             priors=priors,
             config=smc_config,
             seed=experiment.inference_seed,
+            **(
+                {"initial_measurement_covariance": route_covariances[0]}
+                if route_covariances is not None
+                else {}
+            ),
         )
     for number, specification in enumerate(windows, start=1):
         window_seed = experiment.inference_seed
@@ -311,6 +323,7 @@ def _run_evaluation(
             route_noise_y=route_noise_y,
             position_noise_std_m=experiment.position_noise_std_m,
             noise_seed=experiment.position_noise_seed,
+            route_covariances=route_covariances,
         )
         fit_runtime_started = time.perf_counter()
         is_prior_predictive = (
@@ -342,6 +355,7 @@ def _run_evaluation(
                 priors=priors,
                 smc_config=smc_config,
                 inference_seed=experiment.inference_seed,
+                route_covariances=route_covariances,
             )
             prediction_stop_index = (
                 specification.forecast_start_index + specification.prediction_count
@@ -390,7 +404,12 @@ def _run_evaluation(
 
         evaluation = metrics.evaluate_position_predictions(
             fit,
-            window,
+            _prepare_evaluation_window(
+                reference_data,
+                observation_count=specification.observation_count,
+                prediction_count=specification.prediction_count,
+                start_index=specification.start_index,
+            ),
             credible_interval=credible_interval,
             student_t_scores=student_t_scores,
             position_variable_names=("x_prediction", "y_prediction"),
@@ -425,6 +444,11 @@ def _run_evaluation(
             position_noise_std_m=experiment.position_noise_std_m,
             position_noise_seed=experiment.position_noise_seed,
         )
+        table["reference_source"] = reference_source
+        table["window_cycle_count"] = specification.observation_count
+        origin_index = specification.forecast_start_index - 1
+        table["forecast_origin_x_route"] = noisy_route_x[origin_index]
+        table["forecast_origin_y_route"] = noisy_route_y[origin_index]
         table["fit_runtime_seconds"] = fit_runtime_seconds
         if include_position_covariance:
             position_uncertainty.attach_predictive_position_covariance(table, fit)
@@ -487,6 +511,12 @@ def _run_br24_radar_evaluation(
         else br24_observations.read_br24_tracking_input(data_file)
     )
     reference = br24_observations.read_br24_tracking_reference(data_file)
+    reference_source = "ground_truth"
+    if reference is None and associated_input:
+        reference = br24_observations.position_trajectory_reference(
+            observations_io.read_position_trajectory(data_file)
+        )
+        reference_source = "observations"
     if reference is None:
         raise ValueError(
             "BR24 radar evaluation requires ground_truth_* columns for evaluation."
@@ -664,6 +694,7 @@ def _run_br24_radar_evaluation(
             position_noise_seed=experiment.position_noise_seed,
         )
         table["fit_runtime_seconds"] = fit_runtime_seconds
+        table["reference_source"] = reference_source
         if include_position_covariance:
             position_uncertainty.attach_predictive_position_covariance(table, fit)
         if on_forecast is not None:
@@ -885,17 +916,24 @@ def _advance_online_filter(
     priors,
     inference_seed,
     smc_config=None,
+    route_covariances=None,
 ):
     """Initialize once or update the persistent particle filter."""
     update_stop_index = specification.forecast_start_index
     if online_filter is None:
-        return smc_model.SequentialMonteCarloCTRVFilter.initialize(
-            route_time_seconds[:update_stop_index],
-            noisy_route_x[:update_stop_index],
-            noisy_route_y[:update_stop_index],
+        initial_count = update_stop_index if route_covariances is None else 1
+        online_filter = smc_model.SequentialMonteCarloCTRVFilter.initialize(
+            route_time_seconds[:initial_count],
+            noisy_route_x[:initial_count],
+            noisy_route_y[:initial_count],
             priors=priors,
             config=smc_config,
             seed=inference_seed,
+            **(
+                {"initial_measurement_covariance": route_covariances[0]}
+                if route_covariances is not None
+                else {}
+            ),
         )
 
     update_start_index = online_filter.processed_observation_count
@@ -903,11 +941,20 @@ def _advance_online_filter(
         raise RuntimeError(
             "Online forecast origins must advance monotonically without reset."
         )
-    online_filter.update_many(
-        route_time_seconds[update_start_index:update_stop_index],
-        noisy_route_x[update_start_index:update_stop_index],
-        noisy_route_y[update_start_index:update_stop_index],
-    )
+    if route_covariances is None:
+        online_filter.update_many(
+            route_time_seconds[update_start_index:update_stop_index],
+            noisy_route_x[update_start_index:update_stop_index],
+            noisy_route_y[update_start_index:update_stop_index],
+        )
+    else:
+        for index in range(update_start_index, update_stop_index):
+            online_filter.update(
+                route_time_seconds[index],
+                noisy_route_x[index],
+                noisy_route_y[index],
+                measurement_covariance=route_covariances[index],
+            )
     return online_filter
 
 
@@ -1025,7 +1072,7 @@ def _build_route_prediction_table(
 
 def _load_evaluation_trajectory(data_file):
     """Load one processed local ``time,x,y`` trajectory."""
-    return observations_io.read_processed_trajectory(data_file)
+    return observations_io.read_position_trajectory(data_file)
 
 
 def _prepare_evaluation_window(
@@ -1047,15 +1094,18 @@ def _prepare_evaluation_window(
 def _prepare_route_coordinates(trajectory_data):
     """Return the complete run in one local east/north frame."""
     return (
-        trajectory_data["x"].to_numpy(dtype=float),
-        trajectory_data["y"].to_numpy(dtype=float),
+        trajectory_data[
+            "ground_truth_x" if "ground_truth_x" in trajectory_data else "x"
+        ].to_numpy(dtype=float),
+        trajectory_data[
+            "ground_truth_y" if "ground_truth_y" in trajectory_data else "y"
+        ].to_numpy(dtype=float),
     )
 
 
 def _prepare_route_time_seconds(trajectory_data):
     """Return increasing route times required for online CTRV updates."""
     time_seconds = trajectory_data["time"].to_numpy(dtype=float)
-    time_seconds = time_seconds - time_seconds[0]
     if (
         not np.all(np.isfinite(time_seconds))
         or time_seconds.size < 2
@@ -1100,6 +1150,7 @@ def _build_window_position_observations(
     route_noise_y,
     position_noise_std_m,
     noise_seed,
+    route_covariances=None,
 ):
     """Apply the fixed route perturbation to one complete observed window."""
     route_stop_index = route_start_index + window.observation_count
@@ -1111,6 +1162,9 @@ def _build_window_position_observations(
         y_meters=window.y_meters[observed] + route_noise_y[route_slice],
         position_noise_std_m=position_noise_std_m,
         noise_seed=noise_seed,
+        measurement_covariances=None
+        if route_covariances is None
+        else route_covariances[route_slice],
     )
 
 

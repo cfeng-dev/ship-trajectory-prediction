@@ -8,6 +8,7 @@ from typing import Any
 import bayestraj.forecasting.bayesian_ctrv as forecasting
 import bayestraj.inference.configuration as inference
 import bayestraj.models.bayesian_ctrv as bayesian_model
+import bayestraj.numeric_validation as numeric_validation
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -45,6 +46,7 @@ class IMMEvaluationOptions:
     max_windows: int | None
     show_plot: bool
     student_t_scores: bool = True
+    measurement_noise_std_m: float = 0.0
 
 
 def add_student_t_scores_argument(parser: argparse.ArgumentParser) -> None:
@@ -170,6 +172,12 @@ def parse_imm_evaluation_arguments(
     parser.add_argument("--predictions", type=int, default=prediction_count)
     parser.add_argument("--stride", type=int, default=stride)
     parser.add_argument(
+        "--measurement-noise-std-m",
+        type=float,
+        default=0.0,
+        help="IMM measurement standard deviation in metres when a position CSV supplies no covariance; 0 assumes exact positions.",
+    )
+    parser.add_argument(
         "--max-windows",
         type=int,
         default=max_windows,
@@ -192,6 +200,9 @@ def parse_imm_evaluation_arguments(
         _validate_imm_positive_integer(name, value)
     if arguments.max_windows is not None:
         _validate_imm_positive_integer("max_windows", arguments.max_windows)
+    numeric_validation.validate_non_negative_finite(
+        "measurement_noise_std_m", arguments.measurement_noise_std_m
+    )
     return IMMEvaluationOptions(
         observation_count=arguments.observations,
         prediction_count=arguments.predictions,
@@ -199,6 +210,7 @@ def parse_imm_evaluation_arguments(
         max_windows=arguments.max_windows,
         show_plot=arguments.show_plot,
         student_t_scores=arguments.student_t_scores,
+        measurement_noise_std_m=arguments.measurement_noise_std_m,
     )
 
 

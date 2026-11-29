@@ -2367,6 +2367,31 @@ def create_posterior_dashboard_loader(
             reserve_prediction=not online_mode,
         )
     )
+    selected_positions = _select_trajectory_rows_at_interval(
+        trajectory_data.iloc[experiment.start_index :],
+        experiment.observation_interval_seconds,
+    ).reset_index(drop=True)
+    measurement_covariances = observations_io.position_measurement_covariances(
+        selected_positions
+    )
+
+    def input_metadata(count):
+        if not {"cycle_counter", "detection_id"}.issubset(selected_positions):
+            return {}
+        row = selected_positions.iloc[count - 1]
+        return dict(
+            radar_tracking_active=True,
+            associated_input=True,
+            radar_cycle_counter=int(row["cycle_counter"]),
+            radar_detection_id=int(row["detection_id"]),
+            radar_measurement_covariance=None
+            if measurement_covariances is None
+            else measurement_covariances[count - 1],
+            tracked_positions=np.column_stack(
+                (trajectory.observed_x[:count], trajectory.observed_y[:count])
+            ),
+        )
+
     specs = tuple(
         prior_posterior.build_parameter_spec(parameter_name, priors)
         for parameter_name in PARAMETER_NAMES
@@ -2384,15 +2409,37 @@ def create_posterior_dashboard_loader(
                 fallback_interval_seconds = time_seconds[-1] - time_seconds[-2]
             sampling_times = np.asarray([origin_time + fallback_interval_seconds])
         fit_runtime_started = perf_counter()
-        fit = batch_inference.forecast_ctrv_prior_predictive(
-            x_at_origin=trajectory.observed_x[observation_count - 1],
-            y_at_origin=trajectory.observed_y[observation_count - 1],
-            origin_time_seconds=origin_time,
-            future_time_seconds=sampling_times,
-            priors=priors,
-            draw_count=draw_count,
-            seed=experiment.inference_seed,
-        )
+        if measurement_covariances is None:
+            fit = batch_inference.forecast_ctrv_prior_predictive(
+                x_at_origin=trajectory.observed_x[observation_count - 1],
+                y_at_origin=trajectory.observed_y[observation_count - 1],
+                origin_time_seconds=origin_time,
+                future_time_seconds=sampling_times,
+                priors=priors,
+                draw_count=draw_count,
+                seed=experiment.inference_seed,
+            )
+        else:
+            # Reuse the existing covariance-aware single-fix prior initialization.
+            prior_tracker = BR24BayesianRadarTracker.initialize_position(
+                origin_time,
+                np.array(
+                    [
+                        trajectory.observed_x[observation_count - 1],
+                        trajectory.observed_y[observation_count - 1],
+                    ]
+                ),
+                measurement_covariances[observation_count - 1],
+                priors=priors,
+                inference_method=inference_method,
+                observation_count=experiment.batch_observation_count,
+                vi_config={"draws": draw_count},
+                mcmc_config={"draws": draw_count},
+                seed=experiment.inference_seed,
+            )
+            fit = prior_tracker.filter.forecast(
+                sampling_times, seed=1_000_000 + experiment.inference_seed
+            )
         fit_runtime_seconds = perf_counter() - fit_runtime_started
         return PosteriorDashboardUpdate(
             observation_count=observation_count,
@@ -2408,6 +2455,7 @@ def create_posterior_dashboard_loader(
                 else None
             ),
             is_prior_predictive=True,
+            **input_metadata(observation_count),
         )
 
     if online_mode:
@@ -2427,6 +2475,11 @@ def create_posterior_dashboard_loader(
             priors=priors,
             config=smc_config,
             seed=experiment.inference_seed,
+            **(
+                {"initial_measurement_covariance": measurement_covariances[0]}
+                if measurement_covariances is not None
+                else {}
+            ),
         )
 
         def load_online_update(observation_count):
@@ -2444,6 +2497,11 @@ def create_posterior_dashboard_loader(
                     time_seconds[index],
                     trajectory.observed_x[index],
                     trajectory.observed_y[index],
+                    **(
+                        {"measurement_covariance": measurement_covariances[index]}
+                        if measurement_covariances is not None
+                        else {}
+                    ),
                 )
             fit_runtime_seconds = perf_counter() - fit_runtime_started
             fit = online_filter.sample_current_posterior(seed=experiment.inference_seed)
@@ -2474,6 +2532,7 @@ def create_posterior_dashboard_loader(
                     online_filter, "last_log_predictive_density", None
                 ),
                 forecast=forecast,
+                **input_metadata(observation_count),
             )
 
         return (
@@ -2528,6 +2587,9 @@ def create_posterior_dashboard_loader(
             y_meters=trajectory.observed_y[window_start_index:observation_count],
             position_noise_std_m=experiment.position_noise_std_m,
             noise_seed=experiment.position_noise_seed,
+            measurement_covariances=None
+            if measurement_covariances is None
+            else measurement_covariances[window_start_index:observation_count],
         )
         fit_runtime_started = perf_counter()
         fit = fit_batch_model(
@@ -2553,6 +2615,7 @@ def create_posterior_dashboard_loader(
                 if experiment.prediction_count
                 else None
             ),
+            **input_metadata(observation_count),
         )
 
     return (
@@ -3059,7 +3122,7 @@ def _reference_motion_column(data, quantity):
 
 def read_dashboard_trajectory(csv_path):
     """Keep optional reference labels separately from the shared x/y inputs."""
-    return observations_io.read_processed_trajectory_with_reference(csv_path)
+    return observations_io.read_position_trajectory(csv_path)
 
 
 def create_smc_posterior_dashboard_loader(
@@ -3114,7 +3177,7 @@ def run_bayesian_ctrv_posterior_dashboard(
     if not isinstance(experiment, PosteriorDashboardConfig):
         raise TypeError("experiment must be a PosteriorDashboardConfig instance.")
     trajectory_data = (
-        observations_io.read_processed_trajectory(data_file)
+        observations_io.read_position_trajectory(data_file)
         .sort_values("time")
         .reset_index(drop=True)
     )

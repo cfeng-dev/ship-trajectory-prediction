@@ -56,7 +56,6 @@ PLOT_DISPLAY_OPTIONS = {
     **{field: label for field, (_, label, _) in metric_plotting.METRIC_CURVES.items()},
     "follow_metric_time": "Follow metric time",
 }
-RESIDUAL_POSITION_NOISE_FLOOR_M = 1e-6
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,47 +238,36 @@ class _PositionMeasurement:
     cycle_counter: int
     position: np.ndarray
     measurement_covariance: np.ndarray
-    detection_id: None = None
+    detection_id: int | None = None
 
 
 def _read_position_input(config):
-    data = observations_io.read_processed_trajectory_with_reference(config.data_file)
-    supplied = set(observations_io.REFERENCE_POSITION_COLUMNS).intersection(
-        data.columns
-    )
-    if supplied and supplied != set(observations_io.REFERENCE_POSITION_COLUMNS):
-        raise ValueError(
-            "Reference positions require both ground_truth_x and ground_truth_y."
-        )
+    data = observations_io.read_position_trajectory(config.data_file)
     times = data["time"].to_numpy(dtype=float)
-    indices = np.arange(1, len(data) + 1)
-    # Zero is an exact-position assumption; only a numerical variance is retained.
-    variance = max(
-        config.measurement_noise_std_m**2, RESIDUAL_POSITION_NOISE_FLOOR_M**2
+    indices = (
+        data["cycle_counter"].to_numpy(dtype=int)
+        if "cycle_counter" in data
+        else np.arange(1, len(data) + 1)
     )
-    covariance = np.eye(2) * variance
-    covariance.setflags(write=False)
+    # Zero is an exact-position assumption; only a numerical variance is retained.
+    covariances = observations_io.position_measurement_covariances(
+        data, fallback_std_m=config.measurement_noise_std_m
+    )
     measurements = []
     for index, position in enumerate(data[["x", "y"]].to_numpy(dtype=float)):
         position.setflags(write=False)
         measurements.append(
-            _PositionMeasurement(times[index], indices[index], position, covariance)
+            _PositionMeasurement(
+                times[index],
+                indices[index],
+                position,
+                covariances[index],
+                int(data["detection_id"].iloc[index])
+                if "detection_id" in data
+                else None,
+            )
         )
-    motion = {
-        quantity: next(
-            (data[name].to_numpy(dtype=float) for name in names if name in data), None
-        )
-        for quantity, names in observations_io.REFERENCE_MOTION_COLUMNS.items()
-    }
-    reference = br24.BR24TrackingReference(
-        cycle_counters=indices,
-        time_seconds=times,
-        x_meters=data["ground_truth_x" if supplied else "x"].to_numpy(dtype=float),
-        y_meters=data["ground_truth_y" if supplied else "y"].to_numpy(dtype=float),
-        yaw_rad=motion["heading"],
-        velocity_mps=motion["speed"],
-        turn_rate_rad_s=motion["turn_rate"],
-    )
+    reference = br24.position_trajectory_reference(data)
     return tuple(measurements), reference
 
 
@@ -291,9 +279,6 @@ class IMMPlaybackStore:
         self.data_file = config.data_file
         if br24.is_br24_tracking_input(self.data_file):
             cycles = br24.read_br24_tracking_input(self.data_file)
-            reference = br24.read_br24_tracking_reference(self.data_file)
-        elif br24.is_br24_associated_input(self.data_file):
-            cycles = br24.read_br24_associated_input(self.data_file)
             reference = br24.read_br24_tracking_reference(self.data_file)
         else:
             cycles, reference = _read_position_input(config)
@@ -534,11 +519,14 @@ class IMMPlaybackStore:
             posterior_mixture=posterior_mixture,
             forecast_median_positions=forecast_medians,
             associated_input=isinstance(
-                self.cycles[observation_count - 1], br24.BR24AssociatedMeasurement
-            ),
+                self.cycles[observation_count - 1],
+                (br24.BR24AssociatedMeasurement, _PositionMeasurement),
+            )
+            and self._detection_ids[-1] is not None,
             position_input=isinstance(
                 self.cycles[observation_count - 1], _PositionMeasurement
-            ),
+            )
+            and self._detection_ids[-1] is None,
         )
 
     def _validate_observation_count(self, observation_count: int) -> int:

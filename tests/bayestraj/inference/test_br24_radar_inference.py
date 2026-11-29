@@ -90,6 +90,27 @@ def test_tracker_selects_a_method_specific_radar_adapter(method, adapter_name):
     assert adapter.last_observation_time_seconds == 0.0
 
 
+def test_br24_smc_adapter_uses_guided_proposals_with_correlated_covariance(monkeypatch):
+    original = SequentialMonteCarloCTRVFilter._observation_guided_proposal
+    calls = []
+
+    def record(self, *args, **kwargs):
+        calls.append(kwargs.get("measurement_covariance"))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        SequentialMonteCarloCTRVFilter, "_observation_guided_proposal", record
+    )
+    adapter = _tracker("smc").filter
+    covariance = np.array([[4.0, 1.0], [1.0, 2.0]])
+    adapter.update(0.4, 110.2, -20.0, measurement_covariance=covariance)
+    assert not calls  # The first interval still uses the initial motion prior.
+    adapter.update(1.2, 110.8, -20.0, measurement_covariance=covariance)
+    assert len(calls) == 1
+    np.testing.assert_array_equal(calls[0], covariance)
+    assert adapter.processed_observation_count == 3
+
+
 def test_smc_adapter_preserves_native_filter_state_draws_and_diagnostics():
     adapter = _tracker("smc").filter
     assert type(adapter).__name__ == "BR24SMCAdapter"

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.mark.parametrize("method", ["mcmc", "vi"])
-@pytest.mark.parametrize("source", ["associated", "raw"])
+@pytest.mark.parametrize("source", ["associated", "raw", "positions"])
 def test_sweep_input_formats_preserve_common_origins_reference_and_metadata(
     tmp_path, monkeypatch, method, source
 ):
@@ -33,9 +33,11 @@ def test_sweep_input_formats_preserve_common_origins_reference_and_metadata(
             "ground_truth_y": 0.0,
         }
     )
-    if source == "associated":
+    if source != "raw":
         data["x"], data["y"] = positions, -4.0
         data["cov_xx"], data["cov_xy"], data["cov_yy"] = 2.0, 0.25, 1.0
+        if source == "positions":
+            data = data.drop(columns=["cycle_counter", "detection_id"])
     else:
         data["sensor_x"], data["sensor_y"], data["sensor_yaw"] = 0.0, 0.0, 0.0
         data["range"], data["azimuth"] = (
@@ -83,6 +85,12 @@ def test_sweep_input_formats_preserve_common_origins_reference_and_metadata(
                 "sigma_position_observation": np.full(32, 0.1),
                 "sigma_speed_process": np.full(32, 0.1),
                 "sigma_turn_rate_process": np.full(32, 0.001),
+                "x_prediction": position_observations.x_meters[-1]
+                + np.arange(1, window.prediction_count + 1)[None, :]
+                + spread[:, None],
+                "y_prediction": position_observations.y_meters[-1]
+                + np.zeros((32, window.prediction_count))
+                + spread[:, None],
             }
         )
         if method == "vi":
@@ -101,6 +109,11 @@ def test_sweep_input_formats_preserve_common_origins_reference_and_metadata(
 
     monkeypatch.setattr(
         evaluation.workflow.batch_inference, "fit_bayesian_ctrv_model", fit_model
+    )
+    monkeypatch.setattr(
+        evaluation.workflow.cmdstan_inference,
+        "variational_converged",
+        lambda fit: fit.converged,
     )
     output = tmp_path / "sweep"
     outputs = namespace["main"](
@@ -155,7 +168,7 @@ def test_sweep_input_formats_preserve_common_origins_reference_and_metadata(
             table.loc[table["window_index"].eq(0), "horizon_seconds"], [2.7, 8.3, 11.1]
         )
     np.testing.assert_allclose(fits[0].x_meters, [10.0, 12.0])
-    if source == "associated":
+    if source != "raw":
         np.testing.assert_array_equal(
             fits[0].measurement_covariances, [[[2.0, 0.25], [0.25, 1.0]]] * 2
         )
@@ -177,8 +190,8 @@ def sweep_run(tmp_path, monkeypatch):
     monkeypatch.setattr("bayestraj.paths.project_path", lambda path: tmp_path / path)
     monkeypatch.setattr(
         evaluation.workflow.br24_observations,
-        "is_br24_associated_input",
-        lambda path: False,
+        "is_br24_tracking_input",
+        lambda path: True,
     )
     calls = []
     monkeypatch.setattr(

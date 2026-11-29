@@ -101,6 +101,45 @@ def test_processed_evaluation_input_keeps_local_positions_and_numeric_time(tmp_p
     np.testing.assert_allclose(route_time_seconds, [0.0, 2.5, 7.0, 11.0])
 
 
+def test_online_initial_window_consumes_each_position_covariance():
+    times, x, y = (
+        np.array([100.0, 100.5, 102.0]),
+        np.array([1.0, 1.5, 3.0]),
+        np.array([0.0, 0.1, 0.4]),
+    )
+    covariance = np.tile([[2.0, 0.25], [0.25, 1.0]], (3, 1, 1))
+    priors = bayesian_model.BayesianCTRVPriors()
+    config = smc_model.SequentialMonteCarloCTRVConfig(
+        particle_count=32, posterior_draw_count=16
+    )
+    expected = smc_model.SequentialMonteCarloCTRVFilter.initialize(
+        times[:1],
+        x[:1],
+        y[:1],
+        priors=priors,
+        config=config,
+        seed=42,
+        initial_measurement_covariance=covariance[0],
+    )
+    for index in (1, 2):
+        expected.update(
+            times[index], x[index], y[index], measurement_covariance=covariance[index]
+        )
+    actual = workflow._advance_online_filter(
+        None,
+        specification=SimpleNamespace(forecast_start_index=3),
+        route_time_seconds=times,
+        noisy_route_x=x,
+        noisy_route_y=y,
+        priors=priors,
+        inference_seed=42,
+        smc_config=config,
+        route_covariances=covariance,
+    )
+    np.testing.assert_array_equal(actual.state_particles, expected.state_particles)
+    np.testing.assert_array_equal(actual.weights, expected.weights)
+
+
 @pytest.mark.parametrize("method", ["smc", "vi", "mcmc"])
 @pytest.mark.parametrize("stream", [False, True, "complete"])
 def test_associated_evaluation_scores_reference_without_association_or_label_leakage(
@@ -151,6 +190,12 @@ def test_associated_evaluation_scores_reference_without_association_or_label_lea
                 "sigma_position_observation": np.full(32, 0.1),
                 "sigma_speed_process": np.full(32, 0.1),
                 "sigma_turn_rate_process": np.full(32, 0.001),
+                "x_prediction": position_observations.x_meters[-1]
+                + np.arange(1, window.prediction_count + 1)[None, :]
+                + spread[:, None],
+                "y_prediction": position_observations.y_meters[-1]
+                + np.zeros((32, window.prediction_count))
+                + spread[:, None],
             }
         )
 
@@ -158,6 +203,9 @@ def test_associated_evaluation_scores_reference_without_association_or_label_lea
         pytest.fail("Already associated positions must bypass detection selection")
 
     monkeypatch.setattr(workflow.batch_inference, "fit_bayesian_ctrv_model", fit_model)
+    monkeypatch.setattr(
+        workflow.cmdstan_inference, "variational_converged", lambda _: True
+    )
     monkeypatch.setattr(
         br24_radar_tracker, "_nearest_gated_detection", unexpected_association
     )
@@ -211,7 +259,9 @@ def test_associated_evaluation_scores_reference_without_association_or_label_lea
     not workflow.br24_observations._IMM_IMPLEMENTATION_PATH.is_file(),
     reason="Optional IMM backend is unavailable",
 )
-@pytest.mark.parametrize("source", ["raw", "associated"])
+@pytest.mark.parametrize(
+    "source", ["raw", "associated", "positions", "no_covariance", "no_reference"]
+)
 def test_bayesian_and_imm_evaluations_share_reference_times_and_csv_contract(
     tmp_path, source
 ):
@@ -221,7 +271,7 @@ def test_bayesian_and_imm_evaluations_share_reference_times_and_csv_contract(
     _write_br24_evaluation_input(path, cycle_count=4, reference_x_offset=3.0)
     data = pd.read_csv(path)
     data["time"] = [49073.2, 49075.8, 49081.0, 49084.1]
-    if source == "associated":
+    if source != "raw":
         data = data[
             [
                 "time",
@@ -236,6 +286,12 @@ def test_bayesian_and_imm_evaluations_share_reference_times_and_csv_contract(
         data["cov_xx"] = 2.0
         data["cov_xy"] = 0.25
         data["cov_yy"] = 1.0
+        if source != "associated":
+            data = data.drop(columns=["cycle_counter", "detection_id"])
+        if source == "no_covariance":
+            data = data.drop(columns=["cov_xx", "cov_xy", "cov_yy"])
+        if source == "no_reference":
+            data = data.drop(columns=["ground_truth_x", "ground_truth_y"])
     data.to_csv(path, index=False)
     bayesian, _ = _run_br24_evaluation(path, prediction_count=2, max_windows=2)
     imm, _ = imm_workflow.run_imm_evaluation(
@@ -244,8 +300,12 @@ def test_bayesian_and_imm_evaluations_share_reference_times_and_csv_contract(
         options=validation_cli.IMMEvaluationOptions(2, 2, 1, 2, False),
     )
     aligned = comparison._align_forecasts({"Bayesian": bayesian, "IMM": imm})
-    np.testing.assert_array_equal(aligned["Bayesian"]["x_actual"], [15.0, 16.0, 16.0])
-    np.testing.assert_array_equal(aligned["IMM"]["x_actual"], [15.0, 16.0, 16.0])
+    expected = [12.0, 13.0, 13.0] if source == "no_reference" else [15.0, 16.0, 16.0]
+    np.testing.assert_array_equal(aligned["Bayesian"]["x_actual"], expected)
+    np.testing.assert_array_equal(aligned["IMM"]["x_actual"], expected)
+    expected_source = "observations" if source == "no_reference" else "ground_truth"
+    assert bayesian.reference_source.eq(expected_source).all()
+    assert imm.reference_source.eq(expected_source).all()
     np.testing.assert_allclose(aligned["IMM"]["horizon_seconds"], [5.2, 8.3, 3.1])
 
 
@@ -779,18 +839,31 @@ def test_radar_batch_evaluation_starts_early_and_keeps_the_configured_window(
 
 
 @pytest.mark.parametrize("method", ["vi", "mcmc"])
+@pytest.mark.parametrize("supplied_uncertainty", [False, True])
 def test_processed_batch_evaluation_grows_then_slides_without_fitting_future_points(
-    tmp_path, monkeypatch, method
+    tmp_path, monkeypatch, method, supplied_uncertainty
 ):
     input_csv = tmp_path / "positions.csv"
     times = np.cumsum(np.linspace(2.0, 3.0, 14))
-    pd.DataFrame({"time": times, "x": np.arange(14), "y": 0.0}).to_csv(
-        input_csv, index=False
-    )
+    data = pd.DataFrame({"time": times, "x": np.arange(14), "y": 0.0})
+    if supplied_uncertainty:
+        data = data.assign(
+            cov_xx=2.0,
+            cov_xy=0.25,
+            cov_yy=1.0,
+            ground_truth_x=100.0 + np.arange(14),
+            ground_truth_y=10.0,
+        )
+    data.to_csv(input_csv, index=False)
     fit_observations = []
     fit_seeds = []
 
     def fit_window(window, *, position_observations, initial_seed, **kwargs):
+        if supplied_uncertainty:
+            np.testing.assert_array_equal(
+                position_observations.measurement_covariances,
+                np.tile([[2.0, 0.25], [0.25, 1.0]], (window.observation_count, 1, 1)),
+            )
         fit_observations.append(position_observations.x_meters.copy())
         fit_seeds.append(initial_seed)
         fit = workflow.batch_inference.forecast_ctrv_prior_predictive(
@@ -828,26 +901,41 @@ def test_processed_batch_evaluation_grows_then_slides_without_fitting_future_poi
         np.testing.assert_array_equal(positions, np.arange(max(0, origin - 10), origin))
     assert not predictions["is_prior_predictive"].any()
     assert fit_seeds == [42] * 12
+    if supplied_uncertainty:
+        np.testing.assert_array_equal(
+            predictions.x_actual_route, 100.0 + predictions.target_index
+        )
+        assert predictions.reference_source.eq("ground_truth").all()
 
 
 @pytest.mark.parametrize(
     ("radar_input", "position_noise_std_m"),
     [(True, 0.0), (False, 0.0), (False, 1.5)],
 )
+@pytest.mark.parametrize("supplied_uncertainty", [False, True])
 def test_rolling_forecasts_match_the_tool_at_every_origin(
-    tmp_path, radar_input, position_noise_std_m
+    tmp_path, radar_input, position_noise_std_m, supplied_uncertainty
 ):
     input_csv = tmp_path / "trajectory.csv"
     if radar_input:
         _write_br24_evaluation_input(input_csv)
     else:
-        pd.DataFrame(
+        data = pd.DataFrame(
             {
                 "time": [10.0, 12.8, 16.0, 18.5, 21.3, 25.0],
                 "x": np.arange(6, dtype=float),
                 "y": np.zeros(6),
             }
-        ).to_csv(input_csv, index=False)
+        )
+        if supplied_uncertainty:
+            data = data.assign(
+                cov_xx=2.0,
+                cov_xy=0.25,
+                cov_yy=1.0,
+                ground_truth_x=20.0 + np.arange(6),
+                ground_truth_y=10.0,
+            )
+        data.to_csv(input_csv, index=False)
     experiment = dashboard.PosteriorDashboardConfig(
         start_index=0,
         maximum_observation_count=None,

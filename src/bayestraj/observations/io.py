@@ -86,8 +86,12 @@ def read_ship_data(csv_path, run_id=None, start_time=None, end_time=None):
     return data.copy()
 
 
-def read_processed_trajectory(csv_path):
-    """Read a local trajectory as elapsed seconds and x/y positions in metres."""
+def read_position_trajectory(csv_path):
+    """Read local positions, optional measurement covariances and reference labels.
+
+    Numeric source times and irregular spacing are preserved. Radar identifiers
+    are optional metadata; they never determine whether covariance is consumed.
+    """
     csv_path = Path(csv_path)
     if not csv_path.exists():
         raise FileNotFoundError(f"CSV file not found: {csv_path}")
@@ -99,35 +103,84 @@ def read_processed_trajectory(csv_path):
     if missing_columns:
         raise ValueError(f"Missing required columns: {missing_columns}")
 
-    trajectory = data.loc[:, PROCESSED_TRAJECTORY_COLUMNS].copy()
+    optional_columns = (
+        "cov_xx",
+        "cov_xy",
+        "cov_yy",
+        "cycle_counter",
+        "detection_id",
+        *REFERENCE_POSITION_COLUMNS,
+        *(name for names in REFERENCE_MOTION_COLUMNS.values() for name in names),
+    )
+    columns = list(PROCESSED_TRAJECTORY_COLUMNS) + [
+        name for name in dict.fromkeys(optional_columns) if name in data
+    ]
+    trajectory = data.loc[:, columns].copy()
     if trajectory.empty:
         raise ValueError("A processed trajectory must contain at least one sample.")
     trajectory = trajectory.apply(pd.to_numeric, errors="coerce")
-    if not np.all(np.isfinite(trajectory.to_numpy(dtype=float))):
-        raise ValueError("Processed time, x, and y values must be finite numbers.")
+    for name in trajectory:
+        if not np.all(np.isfinite(trajectory[name].to_numpy(dtype=float))):
+            raise ValueError(f"Position CSV column {name} must contain finite numbers.")
 
     trajectory = trajectory.sort_values("time").reset_index(drop=True)
-    trajectory["time"] -= trajectory["time"].iloc[0]
     if np.any(np.diff(trajectory["time"].to_numpy(dtype=float)) <= 0.0):
         raise ValueError("Processed trajectory times must be strictly increasing.")
+    supplied_reference = set(REFERENCE_POSITION_COLUMNS).intersection(trajectory)
+    if supplied_reference and supplied_reference != set(REFERENCE_POSITION_COLUMNS):
+        raise ValueError(
+            "Reference positions require both ground_truth_x and ground_truth_y."
+        )
+    position_measurement_covariances(trajectory)
+    for name in ("cycle_counter", "detection_id"):
+        if name in trajectory and np.any(
+            trajectory[name] != np.floor(trajectory[name])
+        ):
+            raise ValueError(f"{name} must contain integer identifiers.")
+    if "cycle_counter" in trajectory and np.any(
+        np.diff(trajectory["cycle_counter"]) <= 0
+    ):
+        raise ValueError("cycle_counter must increase strictly with position time.")
     return trajectory
 
 
+def position_measurement_covariances(data, *, fallback_std_m=None):
+    """Return validated per-position R matrices, or None when not supplied."""
+    from .position import validate_measurement_covariances
+
+    names = ("cov_xx", "cov_xy", "cov_yy")
+    supplied = set(names).intersection(data)
+    if not supplied:
+        if fallback_std_m is None:
+            return None
+        if not np.isfinite(fallback_std_m) or fallback_std_m < 0:
+            raise ValueError("measurement_noise_std_m must be finite and non-negative.")
+        # An explicitly configured zero retains only a numerical variance floor.
+        return np.tile(np.eye(2) * max(fallback_std_m**2, 1e-12), (len(data), 1, 1))
+    if supplied != set(names):
+        raise ValueError(
+            "Measurement covariance requires cov_xx, cov_xy and cov_yy together."
+        )
+    covariance = np.empty((len(data), 2, 2))
+    covariance[:, 0, 0] = data["cov_xx"]
+    covariance[:, 0, 1] = covariance[:, 1, 0] = data["cov_xy"]
+    covariance[:, 1, 1] = data["cov_yy"]
+    return validate_measurement_covariances(covariance, count=len(data))
+
+
+def read_processed_trajectory(csv_path):
+    """Keep the legacy normalized time,x,y-only interface."""
+    data = (
+        read_position_trajectory(csv_path).loc[:, PROCESSED_TRAJECTORY_COLUMNS].copy()
+    )
+    data["time"] -= data["time"].iloc[0]
+    return data
+
+
 def read_processed_trajectory_with_reference(csv_path):
-    """Keep optional reference labels separate from normalized time,x,y inputs."""
-    data = read_processed_trajectory(csv_path)
-    raw = pd.read_csv(csv_path)
-    raw["time"] = pd.to_numeric(raw["time"], errors="raise")
-    raw = raw.sort_values("time").reset_index(drop=True)
-    for names in (REFERENCE_POSITION_COLUMNS, *REFERENCE_MOTION_COLUMNS.values()):
-        for name in names:
-            if name in raw.columns:
-                values = pd.to_numeric(raw[name], errors="raise").to_numpy(dtype=float)
-                if not np.all(np.isfinite(values)):
-                    raise ValueError(
-                        f"Reference column {name} must contain finite values."
-                    )
-                data[name] = values
+    """Keep the normalized interface while retaining optional input columns."""
+    data = read_position_trajectory(csv_path)
+    data["time"] -= data["time"].iloc[0]
     return data
 
 

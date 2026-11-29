@@ -85,7 +85,9 @@ def _predictions(method, observation_count=10):
 
 def test_compact_metrics_preserve_real_horizons_and_prefix_definitions():
     points = _predictions("vi", 7).query("window_index == 0")
+    points = points.assign(reference_source="observations")
     rows = _module()._forecast_metric_rows(points, (1, 2, 3))
+    assert rows["reference_source"].eq("observations").all()
     assert rows["horizon_steps"].tolist() == [1, 2, 3]
     assert rows["horizon_seconds"].tolist() == [2.6, 5.4, 8.1]
     np.testing.assert_allclose(rows["ade_m"], [1, 1.5, 2])
@@ -1521,6 +1523,13 @@ def _run_imm(tmp_path, monkeypatch, **overrides):
     arguments.update(overrides)
     outputs = module.run_imm_prediction_horizon_evaluation(**arguments)
     return module, outputs, calls
+
+
+def test_imm_horizon_evaluation_forwards_measurement_noise(tmp_path, monkeypatch):
+    _, _, calls = _run_imm(
+        tmp_path, monkeypatch, argv=["--measurement-noise-std-m", "0.7"]
+    )
+    assert calls[0]["options"].measurement_noise_std_m == 0.7
 
 
 def test_imm_script_keeps_header_settings_and_delegates_to_shared_workflow(

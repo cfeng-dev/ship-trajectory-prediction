@@ -5,6 +5,29 @@
 Recorded trajectory data are provided by an external research partner and are
 not included because they may be subject to data-sharing restrictions.
 
+## Position CSV input
+
+The Bayesian and IMM predictors and their evaluation scripts share a position
+CSV reader. Required columns are `time,x,y`: numeric seconds and local Cartesian
+coordinates in metres. Source times and irregular sampling intervals are kept;
+the GUI may display elapsed time. No interpolation is performed.
+
+Optional `cov_xx,cov_xy,cov_yy` columns supply a finite positive-semidefinite
+measurement covariance in square metres. Supply all three together. Radar
+identifiers (`cycle_counter,detection_id`) are optional integer metadata; supplied
+cycle counters must increase strictly after sorting by time.
+
+Optional `ground_truth_x,ground_truth_y` columns must be supplied together and
+are used only for display and scoring. Without them, evaluation uses future
+CSV positions as its reference. Evaluation exports identify this using
+`reference_source` (`ground_truth` or `observations`).
+
+When covariance is absent, Bayesian CTRV infers observation noise. IMM uses its
+configured measurement noise (`measurement_noise_std_m` in the GUI, or
+`--measurement-noise-std-m` in evaluation scripts). The existing default of zero
+assumes exact input positions, with only a numerical variance floor.
+Raw BR24 radar CSVs retain their separate detection-association workflow.
+
 ## Simulated example data
 
 The public examples [example_trajectory_01.csv](simulated/example_trajectory_01.csv)
