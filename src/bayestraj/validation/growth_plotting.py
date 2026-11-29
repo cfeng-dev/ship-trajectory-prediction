@@ -42,6 +42,7 @@ _TEXT = {
         "best": "beste Referenz",
         "full": "Gesamter Horizont",
         "fit": "Fit",
+        "fit_units": "$t$ in s; Ergebnis in m.",
         "offset_note": (
             "Mit Offset c entspricht die Steigung von log(f(t)) nicht direkt b."
         ),
@@ -70,6 +71,7 @@ _TEXT = {
         "best": "best reference",
         "full": "Full horizon",
         "fit": "Fit",
+        "fit_units": "$t$ in s; result in m.",
         "offset_note": (
             "With offset c, the slope of log(f(t)) does not directly equal b."
         ),
@@ -176,6 +178,40 @@ def _fit_bounds(row: pd.Series) -> tuple[float, float]:
 def _power(row: pd.Series, times: np.ndarray) -> np.ndarray:
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
         return row["offset_c"] + row["scaling_a"] * times ** row["exponent_b"]
+
+
+def _math_number(value: float) -> str:
+    """Keep four significant digits and render scientific notation in MathText."""
+    number = f"{value:.4g}"
+    if "e" not in number:
+        return number
+    mantissa, exponent = number.split("e")
+    return rf"{mantissa}\times 10^{{{int(exponent)}}}"
+
+
+def _fit_note(
+    rows: Sequence[tuple[str, pd.Series]],
+    metric: str,
+    labels: dict[str, str],
+    text: dict[str, str],
+) -> str:
+    """Show fitted coefficients for each displayed curve, with seconds and meters."""
+    symbol = {
+        "SIGMA_POS": r"\sigma_{\mathrm{pos}}",
+        "POSITION_RMSE": r"\mathrm{RMSE}_{\mathrm{pos}}",
+    }.get(metric, rf"\mathrm{{{metric}}}")
+    equations = []
+    for model, row in rows:
+        offset = _math_number(row.offset_c)
+        scale = _math_number(abs(row.scaling_a))
+        exponent = _math_number(row.exponent_b)
+        sign = "+" if row.scaling_a >= 0 else "-"
+        prefix = f"{labels[model]}: " if len(rows) > 1 else ""
+        equations.append(
+            prefix
+            + rf"$\widehat{{{symbol}}}(t) = {offset} {sign} {scale}\,t^{{{exponent}}}$"
+        )
+    return "\n".join([*equations, text["fit_units"]]) if equations else ""
 
 
 def _fit_line(axis: Axes, row: pd.Series, *, positive: bool = False, **options) -> None:
@@ -289,9 +325,16 @@ class _Figures:
             self.text["model"] if categorical else self.text["horizon"],
             fontsize=style.axis_label_font_size,
         )
+        bottom = 0.01
         if note:
-            figure.text(0.5, 0.02, note, ha="center", va="bottom", fontsize=9)
-        rect = (0, 0.08 if note else 0.01, 1, 0.95)
+            footer = figure.text(
+                0.5, 0.02, note, ha="center", va="bottom", fontsize=9, linespacing=1.4
+            )
+            figure.canvas.draw()
+            bounds = footer.get_window_extent(figure.canvas.get_renderer())
+            footer_top = bounds.transformed(figure.transFigure.inverted()).y1
+            bottom = max(0.08, footer_top + 0.02)
+        rect = (0, bottom, 1, 0.95)
         figure.tight_layout(rect=rect)
         if len(figure.axes) == 1 and axis.get_legend() is not None:
             _reserve_legend_headroom(figure, axis, axis.get_legend(), layout_rect=rect)
@@ -390,7 +433,7 @@ def _plot_range_fits(
                 _fit_line(
                     axis,
                     row,
-                    color=colors[model],
+                    color="black",
                     linestyle="--",
                     label=f"{labels[model]}: {text['fit']} (b={row.exponent_b:g})",
                 )
@@ -400,6 +443,12 @@ def _plot_range_fits(
                 f"power_fit_{_slug(metric)}_{range_key}",
                 f"{text['power_fit']} ({metric}) · {range_name}",
                 _metric_label(metric, text),
+                note=_fit_note(
+                    [(model, row) for model, row, _x, _y in usable],
+                    metric,
+                    labels,
+                    text,
+                ),
             )
         if "residuals" in plot_types:
             figure, axis = figures.new()
@@ -510,6 +559,7 @@ def _plot_log(
     figure, axis = figures.new()
     axis.set_xscale("log")
     axis.set_yscale("log")
+    shown_fits = []
     for model, x, y in empirical:
         if not x.size:
             continue
@@ -527,10 +577,11 @@ def _plot_log(
                     axis,
                     row,
                     positive=True,
-                    color=colors[model],
+                    color="black",
                     linestyle="--",
                     label=f"{labels[model]}: {figures.text['fit']} (b={row.exponent_b:g})",
                 )
+                shown_fits.append((model, row))
                 break
     figures.finish(
         figure,
@@ -538,7 +589,15 @@ def _plot_log(
         f"log_log_{_slug(metric)}",
         f"{figures.text['log_log']} ({metric})",
         _metric_label(metric, figures.text),
-        note=figures.text["offset_note"],
+        note="\n".join(
+            filter(
+                None,
+                (
+                    _fit_note(shown_fits, metric, labels, figures.text),
+                    figures.text["offset_note"],
+                ),
+            )
+        ),
     )
 
 

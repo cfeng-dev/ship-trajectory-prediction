@@ -211,6 +211,71 @@ def test_reference_and_free_curves_use_fitted_parameters_and_actual_ranges():
         assert "b=1.5" in line.get_label()
 
 
+@pytest.mark.parametrize("kind", ("power_fit", "log_log"))
+@pytest.mark.parametrize("metric", ("ADE", "SIGMA_POS"))
+@pytest.mark.parametrize("language", ("de", "en"))
+def test_free_fit_is_black_and_shows_its_equation_below_the_axis(
+    kind, metric, language
+):
+    curves, fits = _inputs()
+    curves = curves.loc[curves.model == "IMM"]
+    fits = fits.loc[fits.model == "IMM"].assign(
+        metric=metric, offset_c=3.25, scaling_a=0.125, exponent_b=1.625
+    )
+    figures = plot_growth_analysis(
+        curves,
+        fits,
+        metrics=(metric,),
+        show=False,
+        plot_language=language,
+        plot_types=(kind,),
+    )
+    axis = _axis(figures, kind)
+    fitted = [line for line in axis.lines if line.get_linestyle() == "--"]
+    assert len(fitted) == 1
+    assert to_hex(fitted[0].get_color()) == "#000000"
+    assert to_hex(axis.lines[0].get_color()) == "#e69f00"
+    notes = "\n".join(text.get_text() for text in axis.figure.texts)
+    assert "(t)" in notes and "$t$ in s" in notes
+    assert r"\tau" not in notes
+    assert "3.25" in notes and "0.125" in notes and "1.625" in notes
+    assert (r"\sigma" if metric == "SIGMA_POS" else r"\mathrm{ADE}") in notes
+    assert "in s" in notes and "in m" in notes
+    axis.figure.canvas.draw()
+    renderer = axis.figure.canvas.get_renderer()
+    footer = [text for text in axis.figure.texts if "$t$ in s" in text.get_text()]
+    assert len(footer) == 1
+    assert (
+        footer[0].get_window_extent(renderer).y1
+        < axis.xaxis.label.get_window_extent(renderer).y0
+    )
+
+
+def test_fit_equations_identify_models_when_multiple_models_are_plotted():
+    curves, fits = _inputs()
+    figures = plot_growth_analysis(
+        curves, fits, metrics=("ADE",), show=False, plot_types=("power_fit",)
+    )
+    axis = _axis(figures, "power_fit")
+    notes = "\n".join(text.get_text() for text in axis.figure.texts)
+    assert "IMM:" in notes
+    assert "Bayessches CTRV (VI, T=7):" in notes
+    assert notes.count("t^{1.5}") == 2
+
+
+def test_fit_equation_renders_small_coefficients_as_scientific_notation():
+    curves, fits = _inputs()
+    curves = curves.loc[curves.model == "IMM"]
+    fits = fits.loc[fits.model == "IMM"].assign(scaling_a=1.234e-6)
+    figures = plot_growth_analysis(
+        curves, fits, metrics=("ADE",), show=False, plot_types=("power_fit",)
+    )
+    axis = _axis(figures, "power_fit")
+    notes = "\n".join(text.get_text() for text in axis.figure.texts)
+    assert r"1.234\times 10^{-6}" in notes
+    axis.figure.canvas.draw()
+
+
 def test_exact_fit_residuals_and_grouped_exponents():
     curves, fits = _inputs()
     figures = plot_growth_analysis(
