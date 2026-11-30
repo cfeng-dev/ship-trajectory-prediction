@@ -1040,7 +1040,7 @@ class PosteriorDashboardNavigator:
         prediction_region_style="funnel",
         follow_ship_view_span_m=FOLLOW_SHIP_VIEW_SPAN_METERS,
         metric_display_options=None,
-        follow_metric_time=True,
+        follow_metric_time=False,
         metric_window_width=DEFAULT_METRIC_WINDOW_WIDTH,
         single_metric_layout=False,
         on_state_change=None,
@@ -1324,6 +1324,19 @@ class PosteriorDashboardNavigator:
             self._requested_observation_count = self.observation_count
             self._request_update(self.observation_count)
             self.slider.set_val(self.observation_count)
+
+    def set_playback_interval(self, interval_ms) -> None:
+        """Apply a new timer interval while retaining the current playback state."""
+        if (
+            isinstance(interval_ms, bool)
+            or not isinstance(interval_ms, int)
+            or interval_ms < 1
+        ):
+            raise ValueError("playback_interval_ms must be a positive integer.")
+        self._playback_timer.interval = interval_ms
+        if self.is_playing and not self._suspended:
+            self._playback_timer.stop()
+            self._playback_timer.start()
 
     def disconnect(self) -> None:
         """Stop playback and release widget callbacks when an embedded view closes."""
@@ -1959,11 +1972,10 @@ class PosteriorDashboardNavigator:
                     if index == 0
                     else "_nolegend_",
                 )
-            path = np.vstack((origin, np.column_stack((median_x, median_y))))
             if self.show_median_forecast:
                 axis.plot(
-                    path[:, 0],
-                    path[:, 1],
+                    median_x,
+                    median_y,
                     color="#DC2626",
                     linewidth=2.2,
                     linestyle="--",
@@ -1977,10 +1989,9 @@ class PosteriorDashboardNavigator:
                     mean_x, mean_y = self._display_coordinates(
                         forecast.mean_positions[:, 0], forecast.mean_positions[:, 1]
                     )
-                    mean_path = np.vstack((origin, np.column_stack((mean_x, mean_y))))
                     axis.plot(
-                        mean_path[:, 0],
-                        mean_path[:, 1],
+                        mean_x,
+                        mean_y,
                         color="#B91C1C",
                         linewidth=2.2,
                         linestyle="-",
@@ -2015,7 +2026,13 @@ class PosteriorDashboardNavigator:
                 wrap=True,
                 bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none"},
             )
-        axis.set_title(title, fontsize=13, pad=10)
+        axis.set_title(
+            ""
+            if self.single_metric_layout and self.parameter_group == "metrics"
+            else title,
+            fontsize=13,
+            pad=10,
+        )
         return legend_handles
 
     def set_display_options(
@@ -2281,7 +2298,7 @@ def create_sequential_posterior_dashboard_figure(
     prediction_region_style="funnel",
     follow_ship_view_span_m=FOLLOW_SHIP_VIEW_SPAN_METERS,
     metric_display_options=None,
-    follow_metric_time=True,
+    follow_metric_time=False,
     metric_window_width=DEFAULT_METRIC_WINDOW_WIDTH,
     single_metric_layout=False,
     on_state_change=None,

@@ -3,6 +3,7 @@
 import logging
 import sys
 import tkinter as tk
+from dataclasses import replace
 from tkinter import messagebox
 
 from bayestraj.validation.runtime_plotting import validate_metric_y_scale
@@ -20,6 +21,7 @@ from .settings import (
     PLOT_DISPLAY_FIELDS,
     normalize_inference_method,
     parse_settings,
+    validate_dialog_values,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -61,9 +63,14 @@ class BayesianPredictor:
             "write", self._update_coordinate_display_mode
         )
         for key in PLOT_DISPLAY_FIELDS:
+            if key == "playback_interval_seconds":
+                continue
             self.controls.variables["data"][key].trace_add(
                 "write", self._update_display_options
             )
+        self.controls.variables["data"]["playback_interval_seconds"].trace_add(
+            "write", self._update_playback_interval
+        )
         view.create_menu_bar(self)
         self.controls.grid(row=0, column=0, sticky="ns", padx=(10, 0), pady=10)
         self.plot_host = tk.Frame(root, bg=view.PLOT_BACKGROUND)
@@ -304,6 +311,23 @@ class BayesianPredictor:
             self._settings_dialog.focus_set()
             return
         self._settings_dialog = SettingsDialog(self.root, self.controls, group)
+
+    def _update_playback_interval(self, *_):
+        if self._closing:
+            return
+        values = validate_dialog_values(
+            "playback",
+            {
+                "playback_interval_seconds": self.controls.variables["data"][
+                    "playback_interval_seconds"
+                ].get()
+            },
+        )
+        interval_ms = max(1, round(values["playback_interval_seconds"] * 1000))
+        if getattr(self, "_settings", None) is not None:
+            self._settings = replace(self._settings, playback_interval_ms=interval_ms)
+        if self.plot_view is not None:
+            self.plot_view.set_playback_interval(interval_ms)
 
     def show_plot_display(self):
         """Open or raise the non-modal live plot-display panel."""

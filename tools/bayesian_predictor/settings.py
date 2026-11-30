@@ -63,7 +63,6 @@ DATA_OPTION_FIELDS = (
     "prediction_count",
     "prediction_sample_count",
     "inference_seed",
-    "playback_interval_seconds",
 )
 DISPLAY_OPTION_FIELDS = (
     "show_legend",
@@ -85,6 +84,7 @@ PLOT_DISPLAY_FIELDS = DISPLAY_OPTION_FIELDS + (
     "prediction_region_style",
     "follow_ship_view_span_m",
     "metric_window_width",
+    "playback_interval_seconds",
 )
 LABELS = {
     "coordinate_display_mode": "Coordinate display",
@@ -180,7 +180,7 @@ class ExplorerSettings:
     show_metric_energy_score: bool = True
     show_metric_nlpd: bool = True
     show_metric_student_t_nlpd: bool = True
-    follow_metric_time: bool = True
+    follow_metric_time: bool = False
     metric_window_width: float = DEFAULT_METRIC_WINDOW_WIDTH
 
 
@@ -218,7 +218,7 @@ def _defaults():
             "show_prediction_region_99": False,
             "prediction_region_style": "funnel",
             "follow_ship_view_span_m": 100.0,
-            "follow_metric_time": True,
+            "follow_metric_time": False,
             "metric_window_width": DEFAULT_METRIC_WINDOW_WIDTH,
             **dict.fromkeys(METRIC_DISPLAY_FIELDS, True),
         },
@@ -346,18 +346,20 @@ def _validate_data_options(fields):
 def validate_dialog_values(group, values):
     """Validate one dialog independently, without needing a valid CSV selection."""
     defaults = _defaults()
-    if group != "plot" and group not in defaults:
+    if group not in {"plot", "playback"} and group not in defaults:
         raise ValueError(f"Unbekannter Einstellungsbereich: {group}")
     if group == "plot":
         fields = {key: defaults["data"][key] for key in PLOT_DISPLAY_FIELDS}
+    elif group == "playback":
+        fields = {
+            "playback_interval_seconds": defaults["data"]["playback_interval_seconds"]
+        }
     else:
         fields = defaults[group]
     if group == "data":
         fields = {key: fields[key] for key in DATA_OPTION_FIELDS if key in values}
     parsed = _parse_group(values, fields)
-    if group == "data":
-        _validate_data_options(parsed)
-    elif group == "plot":
+    if group in {"data", "plot", "playback"}:
         _validate_data_options(parsed)
     elif group == "priors":
         BayesianCTRVPriors(**parsed)

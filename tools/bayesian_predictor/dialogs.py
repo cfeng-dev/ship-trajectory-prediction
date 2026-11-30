@@ -260,6 +260,30 @@ class PlotDisplayWindow(tk.Toplevel):
             width=12,
             style="Predictor.TEntry",
         ).pack(anchor="w", pady=(0, 3))
+        playback_section = tk.LabelFrame(
+            metric_body,
+            text="Playback",
+            bg=CONTROL_BACKGROUND,
+            fg=TEXT_COLOR,
+            font=FONT,
+            padx=10,
+            pady=6,
+        )
+        playback_section.pack(fill="x", pady=(0, 12))
+        tk.Label(
+            playback_section,
+            text=LABELS["playback_interval_seconds"],
+            bg=CONTROL_BACKGROUND,
+            fg=TEXT_COLOR,
+            font=FONT,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 3))
+        ttk.Entry(
+            playback_section,
+            textvariable=self.variables["playback_interval_seconds"],
+            width=12,
+            style="Predictor.TEntry",
+        ).pack(anchor="w", pady=(0, 3))
         region_style_row = tk.Frame(
             layer_sections["Prediction uncertainty"], bg=CONTROL_BACKGROUND
         )

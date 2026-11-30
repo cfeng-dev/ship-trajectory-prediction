@@ -112,6 +112,10 @@ class PosteriorPlotView(tk.Frame):
         """Apply the View menu's scale to the cached metric histories."""
         self.navigator.set_metric_y_scale(scale)
 
+    def set_playback_interval(self, interval_ms):
+        """Apply the live playback preference to this view's timer."""
+        self.navigator.set_playback_interval(interval_ms)
+
     def set_language(self, language):
         """Translate the current artists without requesting another model update."""
         self.navigator.set_language(language)

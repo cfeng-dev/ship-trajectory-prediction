@@ -8,12 +8,29 @@ import pytest
 from bayesian_predictor import cli, settings
 
 
+@pytest.mark.parametrize("interval", [0.1, 1.0, 2.5])
+def test_playback_dialog_validates_only_the_live_interval(interval):
+    assert "playback_interval_seconds" not in settings.DATA_OPTION_FIELDS
+    assert settings.validate_dialog_values(
+        "playback", {"playback_interval_seconds": str(interval)}
+    ) == {"playback_interval_seconds": interval}
+
+
+@pytest.mark.parametrize("interval", [0, -1, "nan", "inf"])
+def test_playback_dialog_rejects_invalid_intervals(interval):
+    with pytest.raises(ValueError):
+        settings.validate_dialog_values(
+            "playback", {"playback_interval_seconds": interval}
+        )
+
+
 def test_metric_display_preferences_do_not_change_analysis_settings(tmp_path):
     data_file = tmp_path / "trajectory.csv"
     data_file.write_text("time,x,y\n0,0,0\n1,1,0\n2,2,0\n", encoding="utf-8")
     values = settings.default_form_values()
     values["data"]["data_file"] = str(data_file)
     original = settings.parse_settings(values)
+    assert original.follow_metric_time is False
     fields = (
         "show_metric_ade",
         "show_metric_rmse",
@@ -1024,7 +1041,6 @@ def test_data_options_dialog_preserves_seconds_and_validates_intervals():
         "prediction_count": "8",
         "prediction_sample_count": "0",
         "inference_seed": "456",
-        "playback_interval_seconds": "1.5",
     }
     result = settings.validate_dialog_values("data", values)
     assert result == {
@@ -1036,17 +1052,12 @@ def test_data_options_dialog_preserves_seconds_and_validates_intervals():
         "prediction_count": 8,
         "prediction_sample_count": 0,
         "inference_seed": 456,
-        "playback_interval_seconds": 1.5,
     }
     values["observation_interval_seconds"] = ""
     assert (
         settings.validate_dialog_values("data", values)["observation_interval_seconds"]
         is None
     )
-    values["playback_interval_seconds"] = "0"
-    with pytest.raises(ValueError):
-        settings.validate_dialog_values("data", values)
-    values["playback_interval_seconds"] = "1.5"
     values["observation_interval_seconds"] = "0"
     with pytest.raises(ValueError, match="Observation interval"):
         settings.validate_dialog_values("data", values)
@@ -1098,6 +1109,7 @@ def test_plot_options_dialog_validates_display_switches_independently(
         "follow_ship_view_span_m": 600.0,
         "follow_metric_time": False,
         "metric_window_width": 60.0,
+        "playback_interval_seconds": 0.2,
     }
 
     result = settings.validate_dialog_values("plot", values)

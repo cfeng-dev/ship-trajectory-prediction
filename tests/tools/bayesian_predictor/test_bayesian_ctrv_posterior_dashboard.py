@@ -290,8 +290,8 @@ def test_dashboard_displays_trajectory_and_forecast_in_kilometres():
         )
         assert reference_line.get_xdata() == pytest.approx([0, 1, 2, 3])
         assert reference_line.get_ydata() == pytest.approx([0, 1, 2, 3])
-        assert mean_line.get_xdata() == pytest.approx([0, 1.4, 1.9])
-        assert mean_line.get_ydata() == pytest.approx([0, 0.4, 0.9])
+        assert mean_line.get_xdata() == pytest.approx([1.4, 1.9])
+        assert mean_line.get_ydata() == pytest.approx([0.4, 0.9])
         assert navigator.trajectory_axis.get_xlabel() == "Easting x [km]"
         assert navigator.trajectory_axis.get_ylabel() == "Northing y [km]"
         legend_labels = [
@@ -421,12 +421,12 @@ def test_forecast_mean_and_median_toggle_independently_without_inference(
                 scale = 0.001 if coordinate_mode == "km" else 1.0
                 if show_mean:
                     np.testing.assert_allclose(
-                        lines["Forecast (mean)"].get_xydata()[1:],
+                        lines["Forecast (mean)"].get_xydata(),
                         np.array([[3000, 4000], [4000, 5000]]) * scale,
                     )
                 if show_median:
                     np.testing.assert_allclose(
-                        lines["Forecast (median)"].get_xydata()[1:],
+                        lines["Forecast (median)"].get_xydata(),
                         np.array([[0, 0], [1000, 1000]]) * scale,
                     )
                 if show_mean and show_median:
@@ -1138,6 +1138,9 @@ def test_stacked_metric_view_selects_one_score_and_seeks_to_its_forecast(
     assert metric_axis.bbox.x0 == pytest.approx(trajectory.x0)
     assert metric_axis.bbox.x1 == pytest.approx(trajectory.x1)
     assert metric_axis.get_legend_handles_labels()[1] == ["ADE"]
+    assert navigator.trajectory_axis.get_title() == ""
+    assert navigator.follow_metric_time is False
+    np.testing.assert_allclose(metric_axis.get_xlim(), [0, 20])
 
     _set_metric_display(navigator, show_metric_ade=False, show_metric_rmse=False)
     assert metric_axis.get_legend_handles_labels()[1] == ["FDE"]
@@ -1332,6 +1335,25 @@ def test_student_t_nlpd_matches_forecast_covariance_and_uses_nlpd_axis(
     axis = navigator.metric_density_axis if energy_enabled else navigator.metric_axes[1]
     assert navigator.metric_density_axis.get_visible() == energy_enabled
     assert axis.get_legend_handles_labels()[1] == ["NLPD (Student-t, ν=5)"]
+
+
+def test_live_playback_interval_preserves_stage_and_playback(metric_dashboard):
+    _, navigator, loads = metric_dashboard
+    navigator.slider.set_val(2)
+    navigator.show_selected_observation_count(None)
+    navigator.toggle_playback(None)
+    navigator.set_playback_interval(200)
+    assert navigator._playback_timer.interval == 200
+    assert navigator.is_playing
+    assert navigator.observation_count == 2
+    assert loads == [1, 2]
+    navigator.pause_playback()
+    navigator.set_playback_interval(1500)
+    assert navigator._playback_timer.interval == 1500
+    assert not navigator.is_playing
+    with pytest.raises(ValueError):
+        navigator.set_playback_interval(0)
+    assert navigator._playback_timer.interval == 1500
 
 
 def test_metric_time_window_follows_slider_and_reuses_forecasts(

@@ -110,10 +110,6 @@ POSTERIOR_HELP_SECTIONS = (
                 "Number of posterior forecast samples to draw; 0 hides them",
             ),
             ("Inference seed", "Seed used to make stochastic inference reproducible"),
-            (
-                "Playback interval",
-                "Minimum wait before requesting the next N; computation can take longer",
-            ),
         ),
     ),
     (
@@ -261,6 +257,10 @@ POSTERIOR_HELP_SECTIONS = (
             (
                 "Metrics",
                 "One metric above the trajectory. Click the metric diagram to jump to the nearest evaluated forecast origin.",
+            ),
+            (
+                "Playback interval",
+                "View → Plot display → Playback changes the wait between steps during analysis. Smaller values play faster; computation can take longer.",
             ),
             (
                 "Metric selection",

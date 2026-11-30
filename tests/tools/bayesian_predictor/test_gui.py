@@ -478,7 +478,6 @@ def test_help_documents_current_analysis_and_prior_options():
         "Forecast steps",
         "Future trajectories",
         "Inference seed",
-        "Playback interval",
     ]
 
 
@@ -2439,12 +2438,14 @@ def test_plot_display_apply_commits_the_local_draft_and_closes():
         "prediction_region_style": _Value("Per-step density contours"),
         "follow_ship_view_span_m": _Value("250"),
         "metric_window_width": _Value("30"),
+        "playback_interval_seconds": _Value("0.2"),
     }
     shared_variables = {key: _Value(True) for key in DISPLAY_OPTION_FIELDS} | {
         "connect_sample_trajectories": _Value(False),
         "prediction_region_style": _Value("Covariance ellipses"),
         "follow_ship_view_span_m": _Value("600"),
         "metric_window_width": _Value("60"),
+        "playback_interval_seconds": _Value("1.0"),
     }
     window = PlotDisplayWindow.__new__(PlotDisplayWindow)
     window.variables = draft_variables
@@ -2462,6 +2463,7 @@ def test_plot_display_apply_commits_the_local_draft_and_closes():
     )
     assert shared_variables["follow_ship_view_span_m"].get() == 250.0
     assert shared_variables["metric_window_width"].get() == 30.0
+    assert shared_variables["playback_interval_seconds"].get() == 0.2
     assert closed == [True]
 
 
@@ -3394,9 +3396,25 @@ def _attach_menu_test_navigator(app, *, maximum=2):
     return navigator
 
 
+def test_live_playback_preference_reaches_active_view():
+    intervals = []
+    app = BayesianPredictor.__new__(BayesianPredictor)
+    app._closing = False
+    app._analysis_active = True
+    app.controls = SimpleNamespace(
+        variables={"data": {"playback_interval_seconds": _Value("0.2")}}
+    )
+    app.plot_view = SimpleNamespace(set_playback_interval=intervals.append)
+    app._update_playback_interval()
+    assert intervals == [200]
+    assert app._analysis_active
+
+
 def _assert_header_menu_state(app, *, locked, analysis_active=True):
     for index, entry in enumerate(app._menu_bar.entries):
-        disabled = locked or (analysis_active and index == app._settings_menu_index)
+        disabled = (locked and index != app._view_menu_index) or (
+            analysis_active and index == app._settings_menu_index
+        )
         assert entry["state"] == ("disabled" if disabled else "normal"), entry["label"]
 
 

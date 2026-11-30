@@ -31,6 +31,8 @@ TRANSLATIONS = {
     "Inference parameters…": "Inferenzparameter…",
     "Analysis setup…": "Analyseeinstellungen…",
     "Plot display…": "Plot-Darstellung…",
+    "Playback": "Wiedergabe",
+    "View → Plot display → Playback changes the wait between steps during analysis. Smaller values play faster; computation can take longer.": "Ansicht → Plot-Darstellung → Wiedergabe ändert die Wartezeit zwischen Schritten während der Analyse. Kleinere Werte spielen schneller ab; die Berechnung kann länger dauern.",
     "Posterior analysis": "Posterior-Analyse",
     "Analysis": "Analyse",
     "Start analysis": "Analyse starten",
