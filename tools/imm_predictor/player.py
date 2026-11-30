@@ -76,7 +76,7 @@ class IMMPlayerConfig:
     show_metric_energy_score: bool = True
     show_metric_nlpd: bool = True
     show_metric_student_t_nlpd: bool = True
-    follow_metric_time: bool = True
+    follow_metric_time: bool = False
     metric_window_width: float = metric_plotting.DEFAULT_METRIC_WINDOW_WIDTH
     show_legend: bool = True
     show_recorded_trajectory: bool = True

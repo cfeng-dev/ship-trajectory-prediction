@@ -6,7 +6,8 @@ import tkinter as tk
 from dataclasses import replace
 from tkinter import messagebox, ttk
 
-from bayestraj.validation.runtime_plotting import METRIC_DISPLAY_GROUPS
+from bayestraj.numeric_validation import validate_positive_finite
+from bayestraj.validation.runtime_plotting import METRIC_CURVES, METRIC_DISPLAY_FIELDS
 
 from .player import (
     PLOT_DISPLAY_OPTIONS,
@@ -144,7 +145,6 @@ class PlaybackSettingsDialog:
             ("Forecast steps (0 = off)", "prediction_count"),
             ("Future trajectories (0 = off)", "prediction_sample_count"),
             ("Trajectory-sampling seed", "forecast_seed"),
-            ("Playback interval [s]", "playback_interval_seconds"),
         )
         for row, (label, name) in enumerate(labels):
             tk.Label(
@@ -272,13 +272,38 @@ class PlaybackSettingsDialog:
             state="readonly",
             width=30,
         ).pack(fill="x", pady=(8, 3))
-        for title, names in METRIC_DISPLAY_GROUPS.items():
-            frame = group(right, title)
-            for name in names:
-                checkbox(frame, name)
+        metric_section = group(right, "Metric selection")
+        self._metric_selector = ttk.Combobox(
+            metric_section,
+            values=[METRIC_CURVES[field][1] for field in METRIC_DISPLAY_FIELDS],
+            state="readonly",
+        )
+        self._metric_selector.current(
+            next(
+                (
+                    index
+                    for index, field in enumerate(METRIC_DISPLAY_FIELDS)
+                    if self._variables[field].get()
+                ),
+                0,
+            )
+        )
+        self._metric_selector.pack(fill="x", pady=3)
+
+        def select_metric(_event):
+            selected = self._metric_selector.current()
+            for index, field in enumerate(METRIC_DISPLAY_FIELDS):
+                self._variables[field].set(index == selected)
+
+        self._metric_selector.bind("<<ComboboxSelected>>", select_metric)
         time_axis = group(right, "Metric time axis")
         checkbox(time_axis, "follow_metric_time")
         number_entry(time_axis, "Window width [s]", "metric_window_width")
+        number_entry(
+            group(right, "Playback"),
+            "Playback interval [s]",
+            "playback_interval_seconds",
+        )
         actions = tk.Frame(self.window, bg=CONTROL_BACKGROUND, padx=14, pady=12)
         actions.pack(fill="x")
         create_button(actions, "Apply", self.apply, width=12).pack(
@@ -308,6 +333,13 @@ class PlaybackSettingsDialog:
                     metric_window_width=float(
                         self._variables["metric_window_width"].get()
                     ),
+                    playback_interval_ms=round(
+                        validate_positive_finite(
+                            "Playback interval",
+                            self._variables["playback_interval_seconds"].get(),
+                        )
+                        * 1000
+                    ),
                 )
             else:
                 values = dict(
@@ -326,9 +358,6 @@ class PlaybackSettingsDialog:
                         self._variables["prediction_sample_count"].get()
                     ),
                     forecast_seed=int(self._variables["forecast_seed"].get()),
-                    playback_interval_ms=round(
-                        float(self._variables["playback_interval_seconds"].get()) * 1000
-                    ),
                 )
             config = replace(self._config, **values)
             applied = self._on_apply(config)
@@ -461,10 +490,6 @@ IMM_HELP_SECTIONS = (
                 "Trajectory-sampling seed",
                 "Seed for reproducible paths at each radar cycle; does not alter the analytic forecast",
             ),
-            (
-                "Playback interval",
-                "Wait between playback steps in seconds; computation can take longer",
-            ),
         ),
     ),
     (
@@ -563,6 +588,14 @@ IMM_HELP_SECTIONS = (
         "Plot display and uncertainty",
         (
             (
+                "Playback interval",
+                "View → Plot display → Playback changes the wait between steps during analysis. Apply updates the running playback; computation can take longer.",
+            ),
+            (
+                "Metrics",
+                "Choose one metric above the trajectory. Click the diagram to select the nearest evaluated forecast origin. Follow metric time is off by default.",
+            ),
+            (
                 "Apply / Cancel",
                 "Apply commits the local display changes; Cancel discards unapplied edits. The non-modal editor keeps playback accessible",
             ),
@@ -608,7 +641,7 @@ IMM_HELP_SECTIONS = (
             ),
             (
                 "Metrics view",
-                "Select Metrics below the plots for forecast errors and probabilistic scores over forecast-origin time. Choose individual curves in Plot display. Both NLPD variants use the right axis when Energy Score is also selected, otherwise the left axis. Curves are solid, use distinct colors and have no point markers; View → Metric Y axis selects linear (default) or symlog, including zero and negative scores",
+                "Select Metrics below the plots for one score above the trajectory. Choose the score in Plot display. The curve uses a solid line without point markers; View → Metric Y axis selects linear (default) or symlog, including zero and negative scores.",
             ),
             (
                 "Follow metric time",

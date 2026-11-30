@@ -364,6 +364,7 @@ class IMMPredictorApp:
                 prediction_region_style=config.prediction_region_style,
                 follow_ship_view_span_meters=config.follow_ship_view_span_meters,
                 metric_window_width=config.metric_window_width,
+                playback_interval_ms=config.playback_interval_ms,
             )
         )
 
@@ -376,11 +377,15 @@ class IMMPredictorApp:
             prediction_region_style=self.config.prediction_region_style,
             follow_ship_view_span_meters=self.config.follow_ship_view_span_meters,
             metric_window_width=self.config.metric_window_width,
+            playback_interval_ms=self.config.playback_interval_ms,
         )
         if previous_session_config == self.config:
             span_changed = (
                 config.follow_ship_view_span_meters
                 != self.config.follow_ship_view_span_meters
+            )
+            interval_changed = (
+                config.playback_interval_ms != self.config.playback_interval_ms
             )
             self.config = config
             if self.store is not None:
@@ -393,6 +398,8 @@ class IMMPredictorApp:
                 if span_changed:
                     self.plot_view._follow_ship_view_needs_focus = True
                 self.plot_view._draw()
+                if interval_changed:
+                    self.plot_view._schedule_next_step()
         else:
             if self._analysis_active:
                 return False

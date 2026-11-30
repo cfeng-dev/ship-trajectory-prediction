@@ -795,6 +795,7 @@ def test_imm_route_legend_labels_the_history_as_observations():
     view = IMMPlotView.__new__(IMMPlotView)
     view.figure = Figure()
     view.route_axis = view.figure.subplots()
+    view.single_metric_layout = False
     view.store = SimpleNamespace(config=IMMPlayerConfig(), reference=None)
     view.current_state = SimpleNamespace(stage=stage)
     view._coordinate_display_mode = "m"
@@ -894,6 +895,7 @@ def _headless_imm_panels(stage, *, figure_size=(10, 6), settings_visible=True):
     view.current_state = None if stage is None else SimpleNamespace(stage=stage)
     view._coordinate_display_mode = "m"
     view._panel_group = "motion"
+    view.single_metric_layout = False
     view.metric_y_scale = "linear"
     view._route_has_been_drawn = False
     view._destroyed = view._failed = False
@@ -916,7 +918,9 @@ def imm_metric_view():
     from imm_predictor.player import IMMPlaybackStore, IMMPlayerConfig
 
     store = IMMPlaybackStore.__new__(IMMPlaybackStore)
-    store.config = IMMPlayerConfig(prediction_count=2, prediction_region_style="none")
+    store.config = IMMPlayerConfig(
+        prediction_count=2, prediction_region_style="none", follow_metric_time=True
+    )
     store.times = np.array([100, 102, 105, 109, 114, 120, 127], dtype=float)
     store.maximum_observation_count = 5
     x = np.array([0, 1, 3, 5, 7, 9, 11], dtype=float)
@@ -1156,6 +1160,10 @@ def test_imm_metric_settings_do_not_restart_an_active_session(imm_metric_view):
         "Metric settings restarted inference"
     )
     stage = view.current_state.stage
+    scheduled = []
+    view._playing = True
+    view.after = lambda delay, _callback: scheduled.append(delay) or "playback"
+    view.after_cancel = lambda _token: None
     assert app._apply_plot_settings(
         replace(
             app.config,
@@ -1163,11 +1171,14 @@ def test_imm_metric_settings_do_not_restart_an_active_session(imm_metric_view):
             follow_metric_time=False,
             show_metric_fde=False,
             show_prediction_region_99=True,
+            playback_interval_ms=200,
         )
     )
     assert app.config.metric_window_width == 12
     assert app.config.follow_metric_time is False
     assert view.current_state.stage is stage
+    assert view.is_playing
+    assert scheduled == [200]
 
 
 @pytest.mark.parametrize("missing", ["reference", "forecast", "computed_stages"])
@@ -1202,6 +1213,31 @@ def test_imm_metrics_show_unavailable_scores_without_advancing(
                 assert np.isnan(line.get_ydata()).all()
 
 
+def test_imm_single_metric_layout_and_forecast_selection(imm_metric_view):
+    from dataclasses import replace
+
+    from imm_predictor.player import IMMPlayerConfig
+
+    view = imm_metric_view
+    view.single_metric_layout = True
+    assert IMMPlayerConfig().follow_metric_time is False
+    view.store.config = replace(view.store.config, follow_metric_time=False)
+    view._on_stage_changed = lambda state: None
+    view.group_selector.set_active(2)
+    view.figure.canvas.draw()
+    metric, hidden = view.metric_axes
+    assert not hidden.get_visible()
+    assert not view.metric_density_axis.get_visible()
+    assert metric.get_legend_handles_labels()[1] == ["ADE"]
+    assert view.route_axis.get_title() == ""
+    assert metric.bbox.y0 > view.route_axis.bbox.y1
+    assert metric.bbox.x0 == pytest.approx(view.route_axis.bbox.x0)
+    assert metric.bbox.x1 == pytest.approx(view.route_axis.bbox.x1)
+    assert metric.get_xlim() == pytest.approx([0, 14])
+    view._metric_click(SimpleNamespace(inaxes=metric, button=1, xdata=2))
+    assert view._observation_count() == view.slider.val == 2
+
+
 def test_imm_plot_dialog_applies_metric_drafts_atomically(imm_metric_view, monkeypatch):
     from imm_predictor import dialogs
     from imm_predictor.player import PLOT_DISPLAY_OPTIONS
@@ -1217,6 +1253,7 @@ def test_imm_plot_dialog_applies_metric_drafts_atomically(imm_metric_view, monke
         prediction_region_style=_Value("No uncertainty region"),
         follow_ship_view_span_meters=_Value("100"),
         metric_window_width=_Value("0"),
+        playback_interval_seconds=_Value("0.2"),
     )
     applied, closed, errors = [], [], []
     dialog._on_apply = lambda config: applied.append(config) or True
@@ -1231,6 +1268,7 @@ def test_imm_plot_dialog_applies_metric_drafts_atomically(imm_metric_view, monke
     dialog.apply()
     assert len(applied) == 1 and closed == [True]
     assert applied[0].metric_window_width == 15 and applied[0].show_metric_fde is False
+    assert applied[0].playback_interval_ms == 200
     assert (
         dialog._config.metric_window_width == 60
         and dialog._config.show_metric_fde is True
@@ -1312,11 +1350,11 @@ def test_imm_forecast_switches_redraw_cached_mean_and_median(
         scale = 0.001 if coordinate_mode == "km" else 1
         if forecast_enabled and show_median:
             np.testing.assert_allclose(
-                lines["Forecast (median)"].get_xydata()[1:], medians * scale
+                lines["Forecast (median)"].get_xydata(), medians * scale
             )
         if forecast_enabled and show_mean:
             np.testing.assert_allclose(
-                lines["Forecast (mean)"].get_xydata()[1:], means * scale
+                lines["Forecast (mean)"].get_xydata(), means * scale
             )
         if forecast_enabled and show_mean and show_median:
             assert (
@@ -2718,7 +2756,9 @@ def imm_interaction_app(monkeypatch):
 
 def _assert_imm_menu_state(app, *, locked, active=True):
     for index, entry in enumerate(app._menu_bar.entries):
-        disabled = locked or (active and index == app._settings_menu_index)
+        disabled = (locked and index != app._view_menu_index) or (
+            active and index == app._settings_menu_index
+        )
         assert entry["state"] == ("disabled" if disabled else "normal")
     assert app._file_menu.entries[app._open_csv_menu_index]["state"] == (
         "disabled" if active else "normal"

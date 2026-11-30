@@ -112,6 +112,7 @@ def create_menu_bar(app) -> None:
     view_menu.add_cascade(label="Metric Y axis", menu=metric_scale_menu)
     view_menu.add_command(label="Plot display…", command=app.show_plot_settings)
     menu_bar.add_cascade(label="View", menu=view_menu)
+    app._view_menu_index = menu_bar.index("end")
 
     settings_menu = tk.Menu(menu_bar, tearoff=False)
     settings_menu.add_command(label="Analysis setup...", command=app.show_settings)
@@ -128,11 +129,13 @@ def create_menu_bar(app) -> None:
 
 
 def set_analysis_menu_enabled(app, enabled: bool, *, lock_header=False) -> None:
-    """Lock header menus during playback and session settings during analysis."""
+    """Protect session settings while keeping live View controls available."""
     state = "normal" if enabled else "disabled"
     app._file_menu.entryconfigure(app._open_csv_menu_index, state=state)
     for index in range(app._menu_bar.index("end") + 1):
-        disabled = lock_header or (index == app._settings_menu_index and not enabled)
+        disabled = (lock_header and index != app._view_menu_index) or (
+            index == app._settings_menu_index and not enabled
+        )
         app._menu_bar.entryconfigure(index, state="disabled" if disabled else "normal")
 
 

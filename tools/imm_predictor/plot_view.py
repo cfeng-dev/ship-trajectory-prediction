@@ -108,17 +108,18 @@ class _IMMPredictorLayout(LayoutEngine):
         super().__init__()
         self.view = view
 
-    def execute(self, figure):
+    def execute(self, figure, *, keep_route_height=False):
         view = self.view
         expanded = not view.settings_visible_var.get()
         metrics_visible = view._panel_group == "metrics"
+        stacked = metrics_visible and view.single_metric_layout
         width = max(400.0, figure.get_figwidth() * 72)
         height = max(320.0, figure.get_figheight() * 72)
         grid = view.route_axis.get_subplotspec().get_gridspec()
         panel_height = max(1.0, (height - 116 - 52 - 58) / 2)
         grid.update(
             left=max(0.06, 76 / width),
-            right=0.93 if metrics_visible else 0.98,
+            right=0.93 if metrics_visible and not stacked else 0.98,
             bottom=116 / height,
             top=1 - 52 / height,
             hspace=58 / panel_height,
@@ -140,7 +141,9 @@ class _IMMPredictorLayout(LayoutEngine):
             *view.motion_axes,
         ):
             spec = axis.get_subplotspec()
-            if axis is not view.route_axis and not expanded:
+            if axis is view.route_axis and stacked:
+                spec = grid[1, :]
+            elif axis is not view.route_axis and not expanded:
                 # Compact groups each occupy the combined right-hand columns.
                 spec = spec.get_gridspec()[spec.rowspan.start : spec.rowspan.stop, 1:]
             axis.set_position(spec.get_position(figure))
@@ -152,12 +155,14 @@ class _IMMPredictorLayout(LayoutEngine):
             axis.set_visible(
                 not metrics_visible and (expanded or view._panel_group == "forecast")
             )
-        for axis in view.metric_axes:
-            axis.set_position(axis.get_subplotspec().get_position(figure))
-            axis.set_visible(metrics_visible)
+        for index, axis in enumerate(view.metric_axes):
+            spec = grid[index, :] if stacked else axis.get_subplotspec()
+            axis.set_position(spec.get_position(figure))
+            axis.set_visible(metrics_visible and (not stacked or index == 0))
         view.metric_density_axis.set_position(view.metric_axes[1].get_position())
         view.metric_density_axis.set_visible(
             metrics_visible
+            and not stacked
             and view.store.config.show_metric_energy_score
             and any(
                 getattr(view.store.config, field)
@@ -172,7 +177,7 @@ class _IMMPredictorLayout(LayoutEngine):
                 view._metric_value_limits,
                 view._metric_display_limits,
             )
-        view._fit_route_limits_to_axes()
+        view._fit_route_limits_to_axes(keep_height=keep_route_height)
         playback_width = max(0.085, 64 / width)
         view.playback_button.ax.set_position(
             (0.025, 18 / height, playback_width, 28 / height)
@@ -217,6 +222,7 @@ class IMMPlotView(tk.Frame):
         on_error=None,
         on_playback_change=None,
         metric_y_scale="linear",
+        single_metric_layout=True,
     ) -> None:
         super().__init__(parent, bg=PLOT_BACKGROUND)
         self._destroyed = False
@@ -236,6 +242,7 @@ class IMMPlotView(tk.Frame):
         self._coordinate_display_mode = "m"
         self._panel_group = "motion"
         self.metric_y_scale = metric_plotting.validate_metric_y_scale(metric_y_scale)
+        self.single_metric_layout = single_metric_layout
         self.follow_ship_var = tk.BooleanVar(self, value=True)
         self.show_reference_var = tk.BooleanVar(
             self,
@@ -251,6 +258,9 @@ class IMMPlotView(tk.Frame):
         )
         self._focus_connection = self.canvas.mpl_connect(
             "button_press_event", lambda _: self.canvas.get_tk_widget().focus_set()
+        )
+        self._metric_click_connection = self.canvas.mpl_connect(
+            "button_press_event", self._metric_click
         )
         self._build_controls()
         self.canvas.callbacks.exception_handler = self._handle_plot_error
@@ -350,10 +360,47 @@ class IMMPlotView(tk.Frame):
     def _select_panel_group(self, label) -> None:
         if self._failed or self._destroyed:
             return
+        previous = self._panel_group
         self._panel_group = next(
             key for key, text in PANEL_GROUP_LABELS.items() if text == label
         )
+        if self.single_metric_layout and (
+            (previous == "metrics") != (self._panel_group == "metrics")
+        ):
+            self.figure.get_layout_engine().execute(
+                self.figure, keep_route_height=self.follow_ship_var.get()
+            )
         self._draw()
+
+    def _selected_metric(self):
+        return next(
+            (
+                field
+                for field in metric_plotting.METRIC_DISPLAY_FIELDS
+                if getattr(self.store.config, field)
+            ),
+            metric_plotting.METRIC_DISPLAY_FIELDS[0],
+        )
+
+    def _metric_click(self, event):
+        if (
+            self._failed
+            or self._destroyed
+            or self._suspended
+            or not self.single_metric_layout
+            or self._panel_group != "metrics"
+            or event.inaxes is not self.metric_axes[0]
+            or event.button != 1
+            or event.xdata is None
+            or getattr(getattr(self, "toolbar", None), "mode", "")
+        ):
+            return
+        origins, histories = self.store.metric_history()
+        available = np.flatnonzero(np.isfinite(histories[self._selected_metric()]))
+        if available.size:
+            index = available[np.argmin(np.abs(origins[available] - event.xdata))]
+            self.pause_playback()
+            self.show_observation_count(int(index) + 1)
 
     def _on_slider_change(self, value) -> None:
         if self._updating_slider or self._failed or self._destroyed:
@@ -564,7 +611,7 @@ class IMMPlotView(tk.Frame):
         self._fit_route_limits_to_axes()
         return axis.get_position(original=True)
 
-    def _fit_route_limits_to_axes(self) -> None:
+    def _fit_route_limits_to_axes(self, *, keep_height=False) -> None:
         """Expand the viewport to equal spatial scale before Matplotlib draws.
 
         Keep the center and contain the selected zoom rectangle. Matching the
@@ -582,7 +629,7 @@ class IMMPlotView(tk.Frame):
         ratio = box_height / box_width
         if np.isclose(y_span / x_span, ratio, rtol=1e-9, atol=0):
             return
-        if y_span < ratio * x_span:
+        if y_span < ratio * x_span and not keep_height:
             half_span = ratio * x_span / 2
             center = y_limits.mean()
             limits = (center - half_span, center + half_span)
@@ -641,23 +688,38 @@ class IMMPlotView(tk.Frame):
         origins, histories = self.store.metric_history()
         current_time = origins[max(self._observation_count() - 1, 0)]
         config = self.store.config
-        self._metric_value_limits = metric_plotting.draw_forecast_metric_history(
-            self.metric_axes,
-            self.metric_density_axis,
-            origins,
-            histories,
-            current_time,
+        options = dict(
             time_label="Forecast origin time [s]",
-            display_options={
-                name: getattr(config, name)
-                for name in metric_plotting.METRIC_DISPLAY_FIELDS
-            },
             has_reference=self.store.reference is not None,
             show_legend=config.show_legend,
             follow_time=config.follow_metric_time,
             window_width=config.metric_window_width,
             metric_y_scale=self.metric_y_scale,
         )
+        if self.single_metric_layout:
+            self._metric_value_limits = (
+                metric_plotting.draw_single_forecast_metric_history(
+                    self.metric_axes[0],
+                    origins,
+                    histories,
+                    current_time,
+                    metric_field=self._selected_metric(),
+                    **options,
+                )
+            )
+        else:
+            self._metric_value_limits = metric_plotting.draw_forecast_metric_history(
+                self.metric_axes,
+                self.metric_density_axis,
+                origins,
+                histories,
+                current_time,
+                display_options={
+                    name: getattr(config, name)
+                    for name in metric_plotting.METRIC_DISPLAY_FIELDS
+                },
+                **options,
+            )
         self._metric_display_limits.clear()
 
     def _draw_motion_posteriors(self) -> None:
@@ -758,7 +820,13 @@ class IMMPlotView(tk.Frame):
         axis.clear()
         axis.set_facecolor("#FFFFFF")
         axis.grid(True, alpha=0.25, linewidth=0.8)
-        axis.set_title("Ship movement", fontsize=13, pad=10)
+        axis.set_title(
+            ""
+            if self.single_metric_layout and self._panel_group == "metrics"
+            else "Ship movement",
+            fontsize=13,
+            pad=10,
+        )
         scale = self._coordinate_scale()
         axis.set_xlabel(f"Easting x [{self._coordinate_display_mode}]", fontsize=11)
         axis.set_ylabel(f"Northing y [{self._coordinate_display_mode}]", fontsize=11)
@@ -862,10 +930,9 @@ class IMMPlotView(tk.Frame):
             ),
         ):
             if len(positions) and enabled:
-                forecast_route = np.vstack((tracked[-1], positions))
                 axis.plot(
-                    forecast_route[:, 0],
-                    forecast_route[:, 1],
+                    positions[:, 0],
+                    positions[:, 1],
                     color=color,
                     linestyle=linestyle,
                     marker="o" if self.store.config.show_forecast_points else "None",
@@ -881,6 +948,8 @@ class IMMPlotView(tk.Frame):
                 f"Ship movement · Forecast +{horizon:g} s", fontsize=13, pad=10
             )
         self._set_route_limits(axis, tracked, np.vstack((means, medians)))
+        if self.single_metric_layout and self._panel_group == "metrics":
+            axis.set_title("")
         self._restore_route_limits(axis, view_limits)
         self._center_route_on_ship(axis, tracked)
         self._route_has_been_drawn = True
@@ -1161,6 +1230,7 @@ class IMMPlotView(tk.Frame):
                 setattr(self.canvas, name, None)
         self.canvas.mpl_disconnect(self._key_press_connection)
         self.canvas.mpl_disconnect(self._focus_connection)
+        self.canvas.mpl_disconnect(self._metric_click_connection)
         for widget in (
             self.playback_button,
             self.slider,
