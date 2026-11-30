@@ -86,6 +86,60 @@ def _set_metric_axis_scale(axis, histories, fields, scale):
     axis.set_yscale("symlog", linthresh=threshold)
 
 
+def _metric_time_limits(origins, current_time, follow_time, window_width):
+    left, right = float(origins[0]), float(origins[-1])
+    if follow_time:
+        left = max(left, current_time - 0.9 * window_width)
+        return left, left + window_width
+    return left, right if left != right else left + 1
+
+
+def draw_single_forecast_metric_history(
+    axis,
+    origins,
+    histories,
+    current_time,
+    *,
+    metric_field,
+    time_label,
+    has_reference,
+    show_legend,
+    follow_time,
+    window_width,
+    metric_y_scale,
+):
+    """Draw one selected metric above the trajectory."""
+    validate_metric_y_scale(metric_y_scale)
+    axis.clear()
+    axis.tick_params(labelsize=9)
+    _set_metric_axis_scale(axis, histories, (metric_field,), metric_y_scale)
+    left, right = _metric_time_limits(origins, current_time, follow_time, window_width)
+    visible = (origins >= left) & (origins <= right)
+    _, label, color = METRIC_CURVES[metric_field]
+    values = histories[metric_field][visible]
+    axis.plot(origins[visible], values, color=color, linewidth=1.3, label=label)
+    axis.axvline(
+        current_time, color="0.4", linestyle="--", linewidth=1, label="_current_time"
+    )
+    axis.set_xlim(left, right)
+    axis.set_xlabel(time_label, fontsize=10)
+    is_density_score = metric_field in NLPD_DISPLAY_FIELDS
+    axis.set_ylabel(label if is_density_score else f"{label} [m]", fontsize=10)
+    if not is_density_score:
+        axis.set_ylim(bottom=0)
+    axis.grid(alpha=0.2)
+    if not np.isfinite(values).any():
+        _metric_empty_message(
+            axis,
+            "No complete evaluated forecasts"
+            if has_reference
+            else "No reference trajectory",
+        )
+    if show_legend:
+        axis.legend(fontsize=8, loc="upper right")
+    return {axis: axis.get_ylim()}
+
+
 def draw_forecast_metric_history(
     axes,
     density_axis,
@@ -110,12 +164,7 @@ def draw_forecast_metric_history(
         axis.tick_params(labelsize=9)
     density_axis.yaxis.set_label_position("right")
     density_axis.yaxis.tick_right()
-    left, right = float(origins[0]), float(origins[-1])
-    if follow_time:
-        left = max(left, current_time - 0.9 * window_width)
-        right = left + window_width
-    elif left == right:
-        right = left + 1
+    left, right = _metric_time_limits(origins, current_time, follow_time, window_width)
     visible = (origins >= left) & (origins <= right)
     options = display_options
     nlpd_fields = [field for field in NLPD_DISPLAY_FIELDS if options[field]]

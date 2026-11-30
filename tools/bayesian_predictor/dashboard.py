@@ -793,7 +793,7 @@ def _forecast_reference_positions(trajectory, update):
     )
 
 
-def _fit_trajectory_limits_to_axes(axis):
+def _fit_trajectory_limits_to_axes(axis, *, keep_height=False):
     """Contain the viewport at the requested spatial aspect before drawing."""
     aspect = axis.get_aspect()
     if aspect == "auto":
@@ -809,7 +809,7 @@ def _fit_trajectory_limits_to_axes(axis):
     ratio = box_height / box_width / float(aspect)
     if np.isclose(y_span / x_span, ratio, rtol=1e-9, atol=0):
         return
-    if y_span < ratio * x_span:
+    if y_span < ratio * x_span and not keep_height:
         half_span = ratio * x_span / 2
         center = y_limits.mean()
         limits = (center - half_span, center + half_span)
@@ -844,6 +844,8 @@ class _PosteriorDashboardLayout(LayoutEngine):
         settings_axis=None,
         metric_axes=(),
         metric_density_axis=None,
+        *,
+        single_metric_layout=False,
     ):
         super().__init__()
         self.trajectory_axis = trajectory_axis
@@ -855,13 +857,14 @@ class _PosteriorDashboardLayout(LayoutEngine):
         self.settings_axis = settings_axis
         self.metric_axes = metric_axes
         self.metric_density_axis = metric_density_axis
+        self.single_metric_layout = single_metric_layout
         self.show_metric_density_axis = False
         self.metric_value_limits = {}
         self.metric_display_limits = {}
         self.display_mode = "compact"
         self.active_group = "motion"
 
-    def execute(self, figure) -> None:
+    def execute(self, figure, *, keep_trajectory_height=False) -> None:
         """Reserve fixed-point gaps and a separate footer before every draw.
 
         Fonts have fixed point sizes, so percentage-only gaps become too small
@@ -879,9 +882,11 @@ class _PosteriorDashboardLayout(LayoutEngine):
         grid = (
             self.posterior_axes_by_group["motion"][0].get_subplotspec().get_gridspec()
         )
+        show_metrics = self.active_group == "metrics"
+        stacked = show_metrics and self.single_metric_layout
         grid.update(
             left=max(0.06, 76.0 / width_points),
-            right=0.93 if self.active_group == "metrics" else 0.98,
+            right=0.93 if show_metrics and not stacked else 0.98,
             bottom=bottom_margin / height_points,
             top=1.0 - top_margin / height_points,
             hspace=panel_gap / panel_height,
@@ -889,30 +894,33 @@ class _PosteriorDashboardLayout(LayoutEngine):
         )
         # GridSpec.update only moves pyplot-managed axes automatically. Embedded
         # Figures have no pyplot manager, so apply their subplot positions too.
-        self.trajectory_axis.set_position(
-            self.trajectory_axis.get_subplotspec().get_position(figure)
-        )
-        _fit_trajectory_limits_to_axes(self.trajectory_axis)
         motion_axes = self.posterior_axes_by_group["motion"]
         noise_axes = self.posterior_axes_by_group["noise"]
-        show_metrics = self.active_group == "metrics"
         metric_panel_height = max(
             1.0, (height_points - bottom_margin - top_margin - panel_gap) / 2
         )
         metric_grid = self.metric_axes[0].get_subplotspec().get_gridspec()
         metric_grid.update(
-            left=grid[0, 1].get_position(figure).x0,
+            left=grid.left if stacked else grid[0, 1].get_position(figure).x0,
             right=grid.right,
             bottom=grid.bottom,
             top=grid.top,
             hspace=panel_gap / metric_panel_height,
         )
-        for axis in self.metric_axes:
-            axis.set_visible(show_metrics)
+        self.trajectory_axis.set_position(
+            metric_grid[1].get_position(figure)
+            if stacked
+            else self.trajectory_axis.get_subplotspec().get_position(figure)
+        )
+        _fit_trajectory_limits_to_axes(
+            self.trajectory_axis, keep_height=keep_trajectory_height
+        )
+        for index, axis in enumerate(self.metric_axes):
+            axis.set_visible(show_metrics and (not stacked or index == 0))
             axis.set_position(axis.get_subplotspec().get_position(figure))
         if self.metric_density_axis is not None:
             self.metric_density_axis.set_visible(
-                show_metrics and self.show_metric_density_axis
+                show_metrics and not stacked and self.show_metric_density_axis
             )
             self.metric_density_axis.set_position(self.metric_axes[1].get_position())
         if show_metrics:
@@ -1034,6 +1042,7 @@ class PosteriorDashboardNavigator:
         metric_display_options=None,
         follow_metric_time=True,
         metric_window_width=DEFAULT_METRIC_WINDOW_WIDTH,
+        single_metric_layout=False,
         on_state_change=None,
         on_metrics_change=None,
         on_medians_change=None,
@@ -1059,6 +1068,7 @@ class PosteriorDashboardNavigator:
         self.metric_density_axis = self.metric_axes[1].twinx()
         self.metric_display_options = dict.fromkeys(METRIC_DISPLAY_FIELDS, True)
         self.metric_y_scale = "linear"
+        self.single_metric_layout = single_metric_layout
         self._set_metric_display_options(metric_display_options)
         if not isinstance(follow_metric_time, (bool, np.bool_)):
             raise ValueError("follow_metric_time must be a boolean.")
@@ -1200,6 +1210,7 @@ class PosteriorDashboardNavigator:
             settings_axis,
             self.metric_axes,
             self.metric_density_axis,
+            single_metric_layout=single_metric_layout,
         )
         self._layout = layout
         figure.set_layout_engine(layout)
@@ -1365,6 +1376,20 @@ class PosteriorDashboardNavigator:
 
     def _handle_mouse_press(self, event) -> None:
         self._slider_interaction_active = event.inaxes is self.slider.ax
+        if (
+            self.single_metric_layout
+            and self.parameter_group == "metrics"
+            and event.inaxes is self.metric_axes[0]
+            and event.button == 1
+            and event.xdata is not None
+            and not getattr(self.figure.canvas.toolbar, "mode", "")
+        ):
+            origins, histories, _, _ = self._metric_history()
+            eligible = np.flatnonzero(np.isfinite(histories[self._selected_metric()]))
+            if eligible.size:
+                index = eligible[np.argmin(np.abs(origins[eligible] - event.xdata))]
+                self.slider.set_val(int(index) + 1)
+                self.show_selected_observation_count(event)
 
     def _handle_mouse_release(self, event) -> None:
         if not self._slider_interaction_active:
@@ -1435,6 +1460,9 @@ class PosteriorDashboardNavigator:
         selected_label = translate(selected_label, "en")
         for group, label in PARAMETER_GROUP_LABELS.items():
             if selected_label == label:
+                layout_changed = self.single_metric_layout and (
+                    (group == "metrics") != (self._parameter_group == "metrics")
+                )
                 self._parameter_group = group
                 self.posterior_axes = (
                     self.metric_axes
@@ -1442,6 +1470,11 @@ class PosteriorDashboardNavigator:
                     else self.posterior_axes_by_group[group]
                 )
                 self._layout.active_group = group
+                if layout_changed:
+                    self._layout.execute(
+                        self.figure,
+                        keep_trajectory_height=self.follow_checkbox.get_status()[0],
+                    )
                 self._draw()
                 return
         raise ValueError("The selected posterior group is unavailable.")
@@ -1585,23 +1618,49 @@ class PosteriorDashboardNavigator:
             "Forecast origin time [s]" if timed else "Observation count N",
         )
 
+    def _selected_metric(self):
+        return next(
+            (
+                field
+                for field, enabled in self.metric_display_options.items()
+                if enabled
+            ),
+            METRIC_DISPLAY_FIELDS[0],
+        )
+
     def _draw_metrics(self) -> None:
         origins, histories, current_time, time_label = self._metric_history()
-        self._layout.metric_value_limits = metric_plotting.draw_forecast_metric_history(
-            self.metric_axes,
-            self.metric_density_axis,
-            origins,
-            histories,
-            current_time,
-            time_label=time_label,
-            display_options=self.metric_display_options,
-            has_reference=self.trajectory.has_reference,
-            show_legend=self.show_legend,
-            follow_time=self.follow_metric_time,
-            window_width=self.metric_window_width,
-            metric_y_scale=self.metric_y_scale,
-        )
-        self._layout.show_metric_density_axis = self.metric_density_axis.get_visible()
+        options = {
+            "time_label": time_label,
+            "has_reference": self.trajectory.has_reference,
+            "show_legend": self.show_legend,
+            "follow_time": self.follow_metric_time,
+            "window_width": self.metric_window_width,
+            "metric_y_scale": self.metric_y_scale,
+        }
+        if self.single_metric_layout:
+            limits = metric_plotting.draw_single_forecast_metric_history(
+                self.metric_axes[0],
+                origins,
+                histories,
+                current_time,
+                metric_field=self._selected_metric(),
+                **options,
+            )
+        else:
+            limits = metric_plotting.draw_forecast_metric_history(
+                self.metric_axes,
+                self.metric_density_axis,
+                origins,
+                histories,
+                current_time,
+                display_options=self.metric_display_options,
+                **options,
+            )
+            self._layout.show_metric_density_axis = (
+                self.metric_density_axis.get_visible()
+            )
+        self._layout.metric_value_limits = limits
         self._layout.metric_display_limits.clear()
 
     def _displayed_observed_positions(self) -> np.ndarray:
@@ -2224,6 +2283,7 @@ def create_sequential_posterior_dashboard_figure(
     metric_display_options=None,
     follow_metric_time=True,
     metric_window_width=DEFAULT_METRIC_WINDOW_WIDTH,
+    single_metric_layout=False,
     on_state_change=None,
     on_metrics_change=None,
     on_medians_change=None,
@@ -2328,6 +2388,7 @@ def create_sequential_posterior_dashboard_figure(
         metric_display_options=metric_display_options,
         follow_metric_time=follow_metric_time,
         metric_window_width=metric_window_width,
+        single_metric_layout=single_metric_layout,
         on_state_change=on_state_change,
         on_metrics_change=on_metrics_change,
         on_medians_change=on_medians_change,

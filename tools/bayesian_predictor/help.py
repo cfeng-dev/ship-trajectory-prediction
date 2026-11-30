@@ -260,15 +260,15 @@ POSTERIOR_HELP_SECTIONS = (
             ),
             (
                 "Metrics",
-                "Forecast error and score histories at each forecast origin; curves use complete forecast horizons.",
+                "One metric above the trajectory. Click the metric diagram to jump to the nearest evaluated forecast origin.",
             ),
             (
                 "Metric selection",
-                "Choose individual metrics in Plot display. Changing their visibility reuses the computed forecasts.",
+                "Choose one metric in Plot display. Only complete forecast horizons contribute to the curve.",
             ),
             (
                 "NLPD (Student-t, ν=5)",
-                "Student-t NLPD uses ν = 5 and the same predictive mean and covariance as Gaussian NLPD. Select each independently in Plot display. Both use the right axis with Energy Score, otherwise the left. All metric curves are solid and have distinct colors.",
+                "Student-t NLPD uses ν = 5 and the same predictive mean and covariance as Gaussian NLPD.",
             ),
             (
                 "Metric Y axis",

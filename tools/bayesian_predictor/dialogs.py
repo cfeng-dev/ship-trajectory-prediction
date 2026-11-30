@@ -4,11 +4,11 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .controls import ScrollableForm, create_variables, populate_fields
-from .dashboard import METRIC_DISPLAY_GROUPS
 from .localization import localize_widgets, translate_for
 from .settings import (
     DATA_OPTION_FIELDS,
     LABELS,
+    METRIC_DISPLAY_FIELDS,
     PLOT_DISPLAY_FIELDS,
     PREDICTION_REGION_STYLE_DISPLAY_LABELS,
     PREDICTION_REGION_STYLE_DISPLAY_OPTIONS,
@@ -192,28 +192,40 @@ class PlotDisplayWindow(tk.Toplevel):
                 ).pack(fill="x", pady=2)
         metric_body = tk.Frame(body, bg=CONTROL_BACKGROUND, padx=18)
         metric_body.grid(row=0, column=1, sticky="nw")
-        for title, fields in METRIC_DISPLAY_GROUPS.items():
-            section = tk.LabelFrame(
-                metric_body,
-                text=title,
-                bg=CONTROL_BACKGROUND,
-                fg=TEXT_COLOR,
-                font=FONT,
-                padx=10,
-                pady=6,
+        metric_section = tk.LabelFrame(
+            metric_body,
+            text="Metric selection",
+            bg=CONTROL_BACKGROUND,
+            fg=TEXT_COLOR,
+            font=FONT,
+            padx=10,
+            pady=6,
+        )
+        metric_section.pack(fill="x", pady=(0, 12))
+        self.metric_selector = ttk.Combobox(
+            metric_section,
+            state="readonly",
+            values=[LABELS[key] for key in METRIC_DISPLAY_FIELDS],
+            style="Predictor.TCombobox",
+        )
+        self.metric_selector.current(
+            next(
+                (
+                    i
+                    for i, key in enumerate(METRIC_DISPLAY_FIELDS)
+                    if self.variables[key].get()
+                ),
+                0,
             )
-            section.pack(fill="x", pady=(0, 12))
-            for key in fields:
-                tk.Checkbutton(
-                    section,
-                    text=LABELS[key],
-                    variable=self.variables[key],
-                    bg=CONTROL_BACKGROUND,
-                    activebackground=CONTROL_BACKGROUND,
-                    fg=TEXT_COLOR,
-                    font=FONT,
-                    anchor="w",
-                ).pack(fill="x", pady=3)
+        )
+        self.metric_selector.pack(fill="x", pady=3)
+
+        def select_metric(_event):
+            selected = self.metric_selector.current()
+            for index, key in enumerate(METRIC_DISPLAY_FIELDS):
+                self.variables[key].set(index == selected)
+
+        self.metric_selector.bind("<<ComboboxSelected>>", select_metric)
         time_section = tk.LabelFrame(
             metric_body,
             text="Metric time axis",

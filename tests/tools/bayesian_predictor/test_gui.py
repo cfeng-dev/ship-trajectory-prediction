@@ -2465,7 +2465,9 @@ def test_plot_display_apply_commits_the_local_draft_and_closes():
     assert closed == [True]
 
 
-def test_metric_checkboxes_apply_to_the_embedded_view_without_inference(root, tmp_path):
+def test_metric_selection_applies_to_the_embedded_view_without_inference(
+    root, tmp_path
+):
     from bayesian_predictor.dialogs import PlotDisplayWindow
     from bayesian_predictor.plot_view import PosteriorPlotView
     from bayesian_predictor.settings import METRIC_DISPLAY_FIELDS, parse_settings
@@ -2491,17 +2493,19 @@ def test_metric_checkboxes_apply_to_the_embedded_view_without_inference(root, tm
     try:
         view.navigator.group_selector.set_active(2)
         assert view.navigator.metric_display_options["show_metric_rmse"] is False
-        for key in METRIC_DISPLAY_FIELDS:
-            dialog.variables[key].set(key == "show_metric_ade")
-        assert panel.variables["data"]["show_metric_fde"].get() is True
+        assert dialog.metric_selector.get() == "ADE"
+        dialog.metric_selector.current(METRIC_DISPLAY_FIELDS.index("show_metric_fde"))
+        dialog.metric_selector.event_generate("<<ComboboxSelected>>")
+        assert panel.variables["data"]["show_metric_ade"].get() is True
         dialog.apply()
         app._update_display_options()
         assert not dialog.winfo_exists()
         assert view.navigator.metric_display_options == {
-            key: key == "show_metric_ade" for key in METRIC_DISPLAY_FIELDS
+            key: key == "show_metric_fde" for key in METRIC_DISPLAY_FIELDS
         }
         labels = view.navigator.metric_axes[0].get_legend_handles_labels()[1]
-        assert labels == ["ADE"]
+        assert labels == ["FDE"]
+        assert not view.navigator.metric_axes[1].get_visible()
         assert not view.navigator.metric_density_axis.get_visible()
     finally:
         if dialog.winfo_exists():

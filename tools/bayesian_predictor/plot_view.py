@@ -69,6 +69,7 @@ class PosteriorPlotView(tk.Frame):
             follow_ship_view_span_m=settings.follow_ship_view_span_m,
             follow_metric_time=settings.follow_metric_time,
             metric_window_width=settings.metric_window_width,
+            single_metric_layout=True,
             metric_display_options={
                 key: getattr(settings, key) for key in METRIC_DISPLAY_FIELDS
             },

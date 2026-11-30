@@ -1036,7 +1036,7 @@ def _load_dashboard_module():
 
 
 @pytest.fixture
-def metric_dashboard():
+def metric_dashboard(request):
     dashboard = _load_dashboard_module()
     trajectory = dashboard.PosteriorDashboardTrajectory(
         reference_x=[0, 1, 3, 5, 7, 9],
@@ -1076,6 +1076,7 @@ def metric_dashboard():
         prediction_count=2,
         prediction_region_style="none",
         figure=figure,
+        **getattr(request, "param", {}),
     )
     try:
         yield figure, navigator, loads
@@ -1113,6 +1114,43 @@ def _set_metric_display(
             else {"metric_window_width": metric_window_width}
         ),
     )
+
+
+@pytest.mark.parametrize(
+    "metric_dashboard", [{"single_metric_layout": True}], indirect=True
+)
+def test_stacked_metric_view_selects_one_score_and_seeks_to_its_forecast(
+    metric_dashboard,
+):
+    from matplotlib.backend_bases import MouseEvent
+
+    figure, navigator, loads = metric_dashboard
+    navigator.slider.set_val(3)
+    navigator.show_selected_observation_count(None)
+    initial_y_span = np.ptp(navigator.trajectory_axis.get_ylim())
+    navigator.group_selector.set_active(2)
+    metric_axis, other_axis = navigator.metric_axes
+    figure.canvas.draw()
+    assert not other_axis.get_visible()
+    assert not navigator.metric_density_axis.get_visible()
+    trajectory = navigator.trajectory_axis.bbox
+    assert metric_axis.bbox.y0 > trajectory.y1
+    assert metric_axis.bbox.x0 == pytest.approx(trajectory.x0)
+    assert metric_axis.bbox.x1 == pytest.approx(trajectory.x1)
+    assert metric_axis.get_legend_handles_labels()[1] == ["ADE"]
+
+    _set_metric_display(navigator, show_metric_ade=False, show_metric_rmse=False)
+    assert metric_axis.get_legend_handles_labels()[1] == ["FDE"]
+    figure.canvas.draw()
+    x, y = metric_axis.transData.transform((2, 1))
+    event = MouseEvent("button_press_event", figure.canvas, x, y, button=1)
+    figure.canvas.callbacks.process(event.name, event)
+    assert navigator.observation_count == navigator.slider.val == 2
+    assert loads == [1, 2, 3]
+    navigator.group_selector.set_active(0)
+    figure.canvas.draw()
+    assert not metric_axis.get_visible()
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(initial_y_span)
 
 
 def test_metrics_view_uses_two_history_panels_across_the_available_height(
