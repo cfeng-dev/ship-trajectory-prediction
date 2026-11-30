@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from bayestraj.paths import project_path
 from bayestraj.validation import bayesian_ctrv_evaluation as evaluation
 from bayestraj.validation import growth_data, growth_plotting
 from bayestraj.validation.growth_data import GrowthDataset
@@ -344,8 +345,8 @@ def _export_table(table: pd.DataFrame, path: Path) -> None:
 
 def run_growth_analysis(
     input_dir: str | Path,
-    output_dir: str | Path,
-    figure_dir: str | Path,
+    output_dir: str | Path | None,
+    figure_dir: str | Path | None,
     *,
     metrics: Sequence[str] = ("ADE", "FDE", "RMSE"),
     reference_exponents: Sequence[float] = DEFAULT_REFERENCE_EXPONENTS,
@@ -366,6 +367,10 @@ def run_growth_analysis(
     dataset: GrowthDataset | None = None,
 ) -> GrowthAnalysisResult:
     """Analyze stored metrics; an existing dataset avoids rereading forecasts."""
+    if save_csv and output_dir is None:
+        raise ValueError("output_dir is required when saving CSV results.")
+    if save_plots and figure_dir is None:
+        raise ValueError("figure_dir is required when saving plots.")
     _validate_options(metrics, reference_exponents, horizon_ranges_seconds)
     if plot_language not in {"de", "en"}:
         raise ValueError("plot_language must be 'de' or 'en'.")
@@ -459,8 +464,8 @@ def run_growth_analysis(
 
 def run_method_growth_analysis(
     input_dir: str | Path,
-    output_dir: str | Path,
-    figure_dir: str | Path,
+    output_dir: str | Path | None,
+    figure_dir: str | Path | None,
     *,
     inference_method: str,
     analyze_error: bool = True,
@@ -477,8 +482,8 @@ def run_method_growth_analysis(
     save_csv: bool = True,
     plot_language: str = "de",
     uncertainty_input_dirs: Sequence[str | Path] = (),
-    plot_types: Sequence[str] = ("power_fit", "exponents"),
-    uncertainty_plot_types: Sequence[str] = ("power_fit", "exponents", "uncertainty"),
+    plot_types: Sequence[str] = growth_plotting.DEFAULT_GROWTH_PLOT_TYPES,
+    uncertainty_plot_types: Sequence[str] = growth_plotting.DEFAULT_GROWTH_PLOT_TYPES,
     max_plots: int = 10,
     plot_range_index: int | None = None,
 ) -> dict[str, GrowthAnalysisResult]:
@@ -514,7 +519,7 @@ def run_method_growth_analysis(
     method_dir = METHOD_DIRECTORIES[inference_method]
     options = dict(
         input_dir=input_dir,
-        output_dir=Path(output_dir) / method_dir,
+        output_dir=None if output_dir is None else Path(output_dir) / method_dir,
         reference_exponents=reference_exponents,
         fit_config=fit_config,
         horizon_ranges_seconds=horizon_ranges_seconds,
@@ -530,7 +535,9 @@ def run_method_growth_analysis(
     if analyze_error:
         results["error"] = run_growth_analysis(
             **options,
-            figure_dir=Path(figure_dir) / method_dir / "error",
+            figure_dir=None
+            if figure_dir is None
+            else Path(figure_dir) / method_dir / "error",
             metrics=metrics,
             plot_types=plot_types,
             dataset=primary,
@@ -547,7 +554,9 @@ def run_method_growth_analysis(
                 "save_plots": save_plots and remaining > 0,
                 "max_plots": max(1, remaining),
             },
-            figure_dir=Path(figure_dir) / method_dir / "uncertainty",
+            figure_dir=None
+            if figure_dir is None
+            else Path(figure_dir) / method_dir / "uncertainty",
             metrics=("SIGMA_POS",),
             plot_types=uncertainty_plot_types,
             uncertainty=True,
@@ -559,13 +568,27 @@ def run_method_growth_analysis(
 def run_configured_analysis(
     *, argv: Sequence[str] | None = None, **settings
 ) -> GrowthAnalysisResult | dict[str, GrowthAnalysisResult]:
-    """Apply lightweight command-line overrides to script-owned configuration."""
+    """Analyze and display saved results without offering file-export options."""
+    method_analysis = "inference_method" in settings
+    defaults = dict(
+        metrics=("ADE", "FDE", "RMSE"),
+        plot_language="de",
+        show_plots=True,
+    )
+    if method_analysis:
+        defaults.update(
+            analyze_error=True,
+            analyze_uncertainty=True,
+            uncertainty_input_dirs=(project_path("results/evaluation"),),
+            plot_types=growth_plotting.DEFAULT_GROWTH_PLOT_TYPES,
+            uncertainty_plot_types=growth_plotting.DEFAULT_GROWTH_PLOT_TYPES,
+        )
+    for name, value in defaults.items():
+        settings.setdefault(name, value)
     parser = argparse.ArgumentParser(
         description="Fit growth laws to saved forecast metrics; no new inference."
     )
     parser.add_argument("--input-dir", type=Path, default=settings["input_dir"])
-    parser.add_argument("--output-dir", type=Path, default=settings["output_dir"])
-    parser.add_argument("--figure-dir", type=Path, default=settings["figure_dir"])
     parser.add_argument("--metrics", nargs="+", default=settings["metrics"])
     parser.add_argument(
         "--language", choices=("de", "en"), default=settings["plot_language"]
@@ -581,12 +604,6 @@ def run_configured_analysis(
     parser.add_argument(
         "--plot-range-index", type=int, default=settings.get("plot_range_index")
     )
-    saving = parser.add_mutually_exclusive_group()
-    saving.add_argument("--save-plots", dest="save_plots", action="store_true")
-    saving.add_argument("--no-save-plots", dest="save_plots", action="store_false")
-    parser.set_defaults(save_plots=settings.get("save_plots", False))
-    parser.add_argument("--no-save-csv", action="store_true")
-    method_analysis = "inference_method" in settings
     if method_analysis:
         parser.add_argument("--no-error", action="store_true")
         parser.add_argument("--no-uncertainty", action="store_true")
@@ -599,8 +616,10 @@ def run_configured_analysis(
     options = parser.parse_args(argv)
     settings.update(
         input_dir=options.input_dir,
-        output_dir=options.output_dir,
-        figure_dir=options.figure_dir,
+        output_dir=None,
+        figure_dir=None,
+        save_plots=False,
+        save_csv=False,
         metrics=options.metrics,
         plot_language=options.language,
         plot_types=options.plot_types,
@@ -608,8 +627,6 @@ def run_configured_analysis(
         plot_range_index=options.plot_range_index,
     )
     settings["show_plots"] = settings["show_plots"] and not options.no_show
-    settings["save_plots"] = options.save_plots
-    settings["save_csv"] = settings["save_csv"] and not options.no_save_csv
     if method_analysis:
         settings["analyze_error"] = settings["analyze_error"] and not options.no_error
         settings["analyze_uncertainty"] = (

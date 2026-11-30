@@ -744,6 +744,7 @@ def _read_compact_metrics(path, record):
     """Validate CSV batches and use optional metadata for provenance checks."""
     table = pd.read_csv(path, float_precision="round_trip")
     required = set(COMPACT_METRIC_COLUMNS) - {
+        "reference_source",  # Older exports do not declare reference provenance.
         "student_t_negative_log_predictive_density",
         "student_t_energy_score_m",
         "converged",

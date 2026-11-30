@@ -14,7 +14,6 @@ import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-from matplotlib.patches import Patch
 
 from bayestraj.validation.runtime_plotting import (
     COMPARISON_PLOT_TEXT,
@@ -32,11 +31,9 @@ _TEXT = {
         "reference": "Vergleich angepasster Referenzfunktionen",
         "power_fit": "Analyse des Fehlerwachstums",
         "uncertainty_fit": "Analyse des Unsicherheitswachstums",
-        "exponents": "Vergleich der Wachstumsexponenten",
         "residuals": "Fit-Residuen",
         "residual_label": "Empirisch − angepasst [m]",
         "log_log": "Wachstum in logarithmischer Darstellung",
-        "uncertainty": "Positionsstreuung und Positionsfehler",
         "model": "Modell",
         "exponent": "Wachstumsexponent b",
         "empirical_label": "Empirisch",
@@ -46,17 +43,11 @@ _TEXT = {
         "power_function": "Potenzfunktion",
         "decimal_separator": ",",
         "unavailable": "n. v.",
-        "fit_units": "$t$ in s; Ergebnis in m.",
         "offset_note": (
             "Mit Offset c entspricht die Steigung von log(f(t)) nicht direkt b."
         ),
-        "coverage": "Joint Coverage bis H [%]",
-        "coverage_line": "Joint {percent}%-Coverage bis H",
         "rmse": "Trajektorien-RMSE (bis H)",
         "position_rmse": "Positions-RMSE bei H",
-        "uncertainty_note": (
-            "Streuung: Mittelwert von √trace(P_pos) über Prognosestartpunkte."
-        ),
     },
     "en": {
         "horizon": "Prediction horizon [s]",
@@ -65,11 +56,9 @@ _TEXT = {
         "reference": "Fitted reference-function comparison",
         "power_fit": "Error growth analysis",
         "uncertainty_fit": "Uncertainty growth analysis",
-        "exponents": "Growth exponent comparison",
         "residuals": "Fit residuals",
         "residual_label": "Empirical − fitted [m]",
         "log_log": "Growth on logarithmic axes",
-        "uncertainty": "Position dispersion and position error",
         "model": "Model",
         "exponent": "Growth exponent b",
         "empirical_label": "Empirical",
@@ -79,28 +68,22 @@ _TEXT = {
         "power_function": "Power function",
         "decimal_separator": ".",
         "unavailable": "n/a",
-        "fit_units": "$t$ in s; result in m.",
         "offset_note": (
             "With offset c, the slope of log(f(t)) does not directly equal b."
         ),
-        "coverage": "Joint coverage through H [%]",
-        "coverage_line": "Joint {percent}% coverage through H",
         "rmse": "Trajectory RMSE (through H)",
         "position_rmse": "Position RMSE at H",
-        "uncertainty_note": ("Dispersion: mean √trace(P_pos) over forecast origins."),
     },
 }
 _REFERENCE_STYLES = (":", "--", "-.", (0, (5, 1, 1, 1)), (0, (8, 2)))
-_RANGE_HATCHES = ("", "//", "..", "xx", "\\\\", "++")
 _DISPLAY_OFFSET_ATOL_M = 1e-10  # Annotation only; curves retain the full fitted offset.
-DEFAULT_GROWTH_PLOT_TYPES = ("power_fit", "exponents")
+DEFAULT_GROWTH_PLOT_TYPES = ("power_fit",)
 GROWTH_PLOT_TYPES = (
     "empirical",
     *DEFAULT_GROWTH_PLOT_TYPES,
     "reference",
     "residuals",
     "log_log",
-    "uncertainty",
 )
 
 
@@ -118,7 +101,6 @@ def validate_growth_plot_options(
         else (
             *(("empirical",) if uncertainty else ()),
             *DEFAULT_GROWTH_PLOT_TYPES,
-            *(("uncertainty",) if uncertainty else ()),
         )
     )
     if any(
@@ -240,7 +222,7 @@ def _fit_note(
     labels: dict[str, str],
     text: dict[str, str],
 ) -> str:
-    """Show fitted coefficients for each displayed curve, with seconds and meters."""
+    """Show the fitted equation and fit quality for each displayed curve."""
     symbol = {
         "SIGMA_POS": r"\sigma_{\mathrm{pos}}",
         "POSITION_RMSE": r"\mathrm{RMSE}_{\mathrm{pos}}",
@@ -262,7 +244,7 @@ def _fit_note(
         prefix = f"{labels[model]}: " if len(rows) > 1 else ""
         equations.append(prefix + rf"$\widehat{{{symbol}}}(t) {relation} {expression}$")
         equations.append(_fit_quality(row, text))
-    return "\n".join([*equations, text["fit_units"]]) if equations else ""
+    return "\n".join(equations)
 
 
 def _fit_line(axis: Axes, row: pd.Series, *, positive: bool = False, **options) -> None:
@@ -543,80 +525,6 @@ def _plot_range_fits(
             )
 
 
-def _plot_exponents(
-    figures: _Figures,
-    models: dict[str, pd.DataFrame],
-    labels: dict[str, str],
-    colors: dict[str, str],
-    metric: str,
-    fits: pd.DataFrame,
-) -> None:
-    free = fits.loc[fits.fit_function == "free_power"]
-    if free.empty:
-        return
-    model_names = [model for model in models if model in set(free.model)]
-    if not model_names:
-        return
-    groups = list(free.groupby("range_index", sort=True))
-    width = 0.8 / len(groups)
-    figure, axis = figures.new()
-    handles = []
-    for range_offset, (_range_index, rows) in enumerate(groups):
-        hatch = _RANGE_HATCHES[range_offset % len(_RANGE_HATCHES)]
-        handles.append(
-            Patch(
-                facecolor="0.8",
-                edgecolor="0.3",
-                hatch=hatch,
-                label=_range_name(rows, figures.text),
-            )
-        )
-        for model_index, model in enumerate(model_names):
-            selected = rows.loc[rows.model == model]
-            if selected.empty:
-                continue
-            row = selected.iloc[0]
-            center = model_index + (range_offset - (len(groups) - 1) / 2) * width
-            axis.bar(
-                center,
-                row.exponent_b,
-                width=width,
-                color=colors[model],
-                edgecolor="0.3",
-                linewidth=0.6,
-                hatch=hatch,
-            )
-            lower = row.get("exponent_ci_lower", np.nan)
-            upper = row.get("exponent_ci_upper", np.nan)
-            if (
-                pd.notna(lower)
-                and pd.notna(upper)
-                and np.isfinite([lower, upper]).all()
-                and lower <= row.exponent_b <= upper
-            ):
-                axis.errorbar(
-                    center,
-                    row.exponent_b,
-                    yerr=[[row.exponent_b - lower], [upper - row.exponent_b]],
-                    fmt="none",
-                    color="0.2",
-                    capsize=3,
-                )
-    axis.set_xticks(
-        range(len(model_names)),
-        [labels[model].replace(" (", "\n(", 1) for model in model_names],
-    )
-    axis.legend(handles=handles, loc="upper right", fontsize=9)
-    figures.finish(
-        figure,
-        axis,
-        f"exponents_{_slug(metric)}",
-        f"{figures.text['exponents']} ({metric})",
-        figures.text["exponent"],
-        categorical=True,
-    )
-
-
 def _plot_log(
     figures: _Figures,
     models: dict[str, pd.DataFrame],
@@ -681,72 +589,6 @@ def _plot_log(
     )
 
 
-def _plot_uncertainty(
-    figures: _Figures,
-    models: dict[str, pd.DataFrame],
-    labels: dict[str, str],
-    colors: dict[str, str],
-) -> None:
-    text = figures.text
-    for model_index, (model, table) in enumerate(models.items()):
-        sx, sigma = _curve(table, "SIGMA_POS")
-        rx, rmse = _curve(table, "POSITION_RMSE")
-        if not sx.size or not rx.size:
-            continue
-        figures.check_limit()
-        coverage = [
-            (percent, *_curve(table, f"joint_coverage_{percent}"))
-            for percent in (50, 90)
-        ]
-        coverage = [(percent, x, y) for percent, x, y in coverage if x.size]
-        if coverage:
-            with plt.ioff():
-                figure, (axis, coverage_axis) = plt.subplots(
-                    2, 1, sharex=True, figsize=(10, 9)
-                )
-            for percent, x, y in coverage:
-                coverage_axis.plot(
-                    x,
-                    y * 100,
-                    color=colors[model],
-                    linestyle="-" if percent == 50 else "--",
-                    label=text["coverage_line"].format(percent=percent),
-                )
-            for percent, _x, _y in coverage:
-                coverage_axis.axhline(
-                    percent,
-                    color="0.4",
-                    linestyle=":" if percent == 50 else "-.",
-                    label=COMPARISON_PLOT_TEXT[figures.language]["nominal"].format(
-                        percent=percent
-                    ),
-                )
-            coverage_axis.set_ylabel(
-                text["coverage"], fontsize=RUNTIME_PLOT_STYLE.axis_label_font_size
-            )
-            coverage_axis.set_ylim(0, 100)
-        else:
-            figure, axis = figures.new()
-        mean_label = COMPARISON_PLOT_TEXT[figures.language]["mean"]
-        axis.plot(
-            sx,
-            sigma,
-            color=colors[model],
-            label=f"σ_pos = {mean_label} √trace(P_pos)",
-        )
-        axis.plot(
-            rx, rmse, color=colors[model], linestyle="--", label=text["position_rmse"]
-        )
-        figures.finish(
-            figure,
-            axis,
-            f"uncertainty_model_{model_index}_{_slug(model)}",
-            f"{text['uncertainty']}\n{labels[model]}",
-            "Position [m]",
-            note=text["uncertainty_note"],
-        )
-
-
 def plot_growth_analysis(
     curves: pd.DataFrame,
     fits: pd.DataFrame,
@@ -760,16 +602,14 @@ def plot_growth_analysis(
     max_plots: int = 10,
     plot_range_index: int | None = None,
 ) -> tuple[tuple[Figure, Axes], ...]:
-    """Plot empirical growth, successful fits, exponents and fit residuals.
+    """Plot empirical growth, successful fits and fit residuals.
 
     ``curves`` contains one row per model/horizon with actual mean horizon time
     in ``horizon_seconds``. ``fits`` contains numerical parameters, actual fit
-    bounds, and ``range_index``/``range_label``. Failed fits are omitted. An
-    optional uncertainty panel compares mean predictive position dispersion
-    with endpoint position RMSE; coverage columns are prefix means through H.
-    Defaults focus on one free-fit interval and exponent comparisons across all
-    intervals. Pure empirical error curves are available in the existing horizon
-    comparison and are opt-in here. At most ten figures are created. Each window
+    bounds, and ``range_index``/``range_label``. Failed fits are omitted.
+    Defaults focus on one free-fit interval. Pure empirical error curves are
+    available in the existing horizon comparison and are opt-in here. At most
+    ten figures are created. Each window
     is displayed until closed before the next figure is created; returned figure
     objects are closed after viewing or batch rendering.
     """
@@ -801,9 +641,6 @@ def plot_growth_analysis(
     try:
         # Prioritize families across metrics so detail plots cannot crowd them out.
         for kind in selected_types:
-            if kind == "uncertainty":
-                _plot_uncertainty(figures, models, labels, colors)
-                continue
             for metric in dict.fromkeys(metrics):
                 empirical = [
                     (model, *_curve(table, metric)) for model, table in models.items()
@@ -835,27 +672,22 @@ def plot_growth_analysis(
                 elif kind == "log_log":
                     _plot_log(figures, models, labels, colors, metric, selected)
                 elif not selected.empty:
-                    if kind == "exponents":
-                        _plot_exponents(
-                            figures, models, labels, colors, metric, selected
+                    index = plot_range_index
+                    if index is None:
+                        ranges = selected.groupby("range_index").agg(
+                            lower=("horizon_min_seconds", "min"),
+                            upper=("horizon_max_seconds", "max"),
                         )
-                    else:
-                        index = plot_range_index
-                        if index is None:
-                            ranges = selected.groupby("range_index").agg(
-                                lower=("horizon_min_seconds", "min"),
-                                upper=("horizon_max_seconds", "max"),
-                            )
-                            index = (
-                                (ranges.upper - ranges.lower)
-                                .sort_values(kind="stable")
-                                .index[-1]
-                            )
-                        chosen = selected.loc[selected.range_index == index]
-                        if not chosen.empty:
-                            _plot_range_fits(
-                                figures, models, labels, colors, metric, chosen, (kind,)
-                            )
+                        index = (
+                            (ranges.upper - ranges.lower)
+                            .sort_values(kind="stable")
+                            .index[-1]
+                        )
+                    chosen = selected.loc[selected.range_index == index]
+                    if not chosen.empty:
+                        _plot_range_fits(
+                            figures, models, labels, colors, metric, chosen, (kind,)
+                        )
     except _PlotLimitReached:
         print(
             f"Diagrammlimit erreicht ({max_plots}); Auswahl über PLOT_TYPES anpassen."

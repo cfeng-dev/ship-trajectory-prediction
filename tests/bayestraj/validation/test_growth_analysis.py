@@ -148,7 +148,7 @@ def test_reference_rows_and_free_fit_coexist_without_extra_parameters_hiding():
 
 
 @pytest.mark.parametrize("method", ("imm", "smc", "vi", "mcmc"))
-def test_method_entrypoints_export_both_analyses_to_separate_folders(
+def test_method_entrypoints_analyze_saved_data_without_exporting(
     tmp_path, monkeypatch, method
 ):
     source = tmp_path / "saved"
@@ -182,27 +182,97 @@ def test_method_entrypoints_export_both_analyses_to_separate_folders(
     script = runpy.run_path(root / f"scripts/growth_evaluation/analyze_{folder}.py")
     settings = script["main"].__globals__
     assert script["ANALYZE_ERROR"] and script["ANALYZE_UNCERTAINTY"]
-    assert script["SAVE_PLOTS"] is False
-    for key, value in (
-        ("INPUT_DIR", source),
-        ("OUTPUT_DIR", output),
-        ("FIGURE_DIR", figures),
-        ("UNCERTAINTY_INPUT_DIRS", ()),
-    ):
-        monkeypatch.setitem(settings, key, value)
+    assert not {
+        "OUTPUT_DIR",
+        "FIGURE_DIR",
+        "FIT_CONFIG",
+        "BOOTSTRAP",
+        "INFERENCE_METHOD",
+        "REFERENCE_EXPONENTS",
+        "MAX_PLOTS",
+        "PLOT_RANGE_INDEX",
+        "PLOT_TYPES",
+        "UNCERTAINTY_PLOT_TYPES",
+        "SAVE_PLOTS",
+        "SAVE_CSV",
+    }.intersection(script)
+    monkeypatch.setitem(settings, "INPUT_DIR", source)
+    monkeypatch.setattr(
+        growth_analysis,
+        "_export_table",
+        lambda *args: pytest.fail("Growth scripts must not export CSVs"),
+    )
     with pytest.warns(UserWarning, match="aggregated"):
         results = script["main"](["--no-show"])
     assert set(results) == {"error", "uncertainty"}
-    for name, result in results.items():
+    for result in results.values():
         assert not result.figures
         assert set(result.fits.model) == {labels[method]}
         assert result.data.curves.inference_method.eq(method).all()
-        assert (output / folder / f"{name}_growth_fit_summary.csv").is_file()
-    references = pd.read_csv(output / folder / "reference_function_comparison.csv")
+    references = pd.concat([result.reference_comparison for result in results.values()])
     assert set(references.analysis) == {"error", "uncertainty"}
     assert references.fit_function.eq("reference_power").all()
+    assert not output.exists()
     assert not figures.exists()
     assert not (source / "metadata.json").exists()
+
+
+@pytest.mark.parametrize("method", ("imm", "smc", "vi", "mcmc"))
+def test_growth_scripts_only_display_plots_by_default(tmp_path, monkeypatch, method):
+    data = known_data()
+    data = dataclasses.replace(
+        data,
+        curves=data.curves.assign(inference_method=method),
+        origins=data.origins.assign(inference_method=method),
+    )
+    monkeypatch.setattr(growth_data, "read_growth_data", lambda _: data)
+    plots = []
+
+    def plot(*args, **options):
+        plots.append(options)
+        return ()
+
+    monkeypatch.setattr(growth_analysis.growth_plotting, "plot_growth_analysis", plot)
+    root = Path(__file__).resolve().parents[3]
+    folder = "imm" if method == "imm" else f"ctrv_{method}"
+    script = runpy.run_path(root / f"scripts/growth_evaluation/analyze_{folder}.py")
+    output, figures = tmp_path / "results", tmp_path / "figures"
+    monkeypatch.setitem(script["main"].__globals__, "METRICS", ("FDE",))
+    monkeypatch.setitem(
+        script["main"].__globals__, "HORIZON_RANGES_SECONDS", ((0, None),)
+    )
+    results = script["main"]([])
+
+    assert set(results) == {"error", "uncertainty"}
+    assert len(plots) == 2
+    assert all(options["show"] and options["output_dir"] is None for options in plots)
+    assert not output.exists()
+    assert not figures.exists()
+
+
+def test_configured_method_uses_shared_defaults_without_header_output_paths(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(growth_data, "read_growth_data", lambda _: known_data())
+    results = growth_analysis.run_configured_analysis(
+        argv=["--no-show"],
+        input_dir=tmp_path / "input",
+        inference_method="imm",
+        metrics=("FDE",),
+        horizon_ranges_seconds=((0, None),),
+    )
+    expected = growth_analysis.fit_growth_analysis(
+        known_data(),
+        metrics=("FDE",),
+        horizon_ranges_seconds=((0, None),),
+        fit_config=GrowthFitConfig(),
+        bootstrap=growth_analysis.BootstrapConfig(),
+    )
+    pd.testing.assert_frame_equal(
+        results["error"].fits.drop(columns="analysis"), expected
+    )
+    assert set(results) == {"error", "uncertainty"}
+    assert not results["error"].figures and not results["uncertainty"].figures
 
 
 def test_combined_method_analysis_reads_primary_data_once(tmp_path, monkeypatch):
@@ -243,13 +313,8 @@ def test_method_entrypoint_cli_can_select_one_analysis(
         [
             flag,
             "--no-show",
-            "--no-save-csv",
             "--input-dir",
             str(tmp_path / "input"),
-            "--output-dir",
-            str(tmp_path / "out"),
-            "--figure-dir",
-            str(tmp_path / "figures"),
             "--metrics",
             "FDE",
         ]
@@ -284,7 +349,7 @@ def test_missing_uncertainty_keeps_error_exports_available(tmp_path, monkeypatch
     assert not (tmp_path / "figures").exists()
 
 
-@pytest.mark.parametrize("limit, expected", ((10, 9), (7, 7)))
+@pytest.mark.parametrize("limit, expected", ((10, 4), (3, 3)))
 def test_method_analysis_shares_one_plot_budget_and_displays_sequentially(
     tmp_path, monkeypatch, limit, expected
 ):
@@ -410,22 +475,48 @@ def test_plots_are_not_saved_by_default_when_display_is_disabled(tmp_path, monke
     assert not (tmp_path / "figures").exists()
 
 
-def test_cli_saves_plots_only_when_explicitly_enabled(tmp_path, monkeypatch):
+def test_plot_export_remains_available_to_the_shared_plotting_api(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(growth_data, "read_growth_data", lambda _path: known_data())
     figures = tmp_path / "figures"
-    result = growth_analysis.run_configured_analysis(
-        argv=["--no-show", "--save-plots", "--plot-types", "empirical", "power_fit"],
-        input_dir=tmp_path / "input",
-        output_dir=tmp_path / "out",
-        figure_dir=figures,
+    result = growth_analysis.run_growth_analysis(
+        tmp_path / "input",
+        tmp_path / "out",
+        figures,
         metrics=("FDE",),
-        show_plots=True,
-        save_plots=False,
+        show_plots=False,
+        save_plots=True,
         save_csv=False,
         plot_language="de",
+        plot_types=("empirical", "power_fit"),
     )
     assert len(result.figures) == len(list(figures.glob("*.png"))) == 2
     assert any(
         figure.get_label().startswith("power_fit_fde_range_3_")
         for figure, _axis in result.figures
     )
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--save-csv"],
+        ["--save-plots"],
+        ["--no-save-csv"],
+        ["--no-save-plots"],
+        ["--output-dir", "unused"],
+        ["--figure-dir", "unused"],
+    ],
+)
+def test_growth_script_cli_has_no_export_options(tmp_path, monkeypatch, arguments):
+    monkeypatch.setattr(
+        growth_data,
+        "read_growth_data",
+        lambda _: pytest.fail("Removed options must be rejected before data loading"),
+    )
+    with pytest.raises(SystemExit) as error:
+        growth_analysis.run_configured_analysis(
+            argv=arguments, input_dir=tmp_path, inference_method="imm"
+        )
+    assert error.value.code == 2

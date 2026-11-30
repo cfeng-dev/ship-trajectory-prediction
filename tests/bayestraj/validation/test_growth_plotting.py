@@ -103,7 +103,7 @@ def test_empirical_curves_use_seconds_and_existing_method_colors():
     assert all(line.get_marker() in ("None", "", None) for line in axis.lines)
 
 
-def test_default_error_view_focuses_on_six_growth_fit_plots():
+def test_default_error_view_only_shows_three_growth_fit_curves():
     curves, fits = _inputs()
     curves["FDE"] = curves.ADE
     metrics = ("ADE", "FDE", "RMSE")
@@ -111,17 +111,16 @@ def test_default_error_view_focuses_on_six_growth_fit_plots():
         [fits.assign(metric=metric) for metric in metrics], ignore_index=True
     )
     figures = plot_growth_analysis(curves, fits, metrics=metrics, show=False)
-    assert len(figures) == 6
+    assert len(figures) == 3
     for metric in metrics:
         names = [
             figure.get_label()
             for figure, _axis in figures
             if f"_{metric.lower()}" in figure.get_label()
         ]
-        assert len(names) == 2
+        assert len(names) == 1
         assert {name.split(f"_{metric.lower()}")[0] for name in names} == {
             "power_fit",
-            "exponents",
         }
         # The longest interval is index 0 in this deliberately unsorted fixture.
         assert any(
@@ -150,7 +149,7 @@ def test_interactive_plots_wait_for_each_window_and_close_it_before_the_next(
         fits,
         metrics=("ADE",),
         show=True,
-        plot_types=("power_fit", "exponents"),
+        plot_types=("power_fit", "residuals"),
     )
     assert shown == [figure.get_label() for figure, _axis in figures]
     assert len(shown) == 2
@@ -173,7 +172,6 @@ def test_even_explicit_diagnostics_never_open_more_than_ten_windows():
         plot_types=(
             "empirical",
             "power_fit",
-            "exponents",
             "reference",
             "residuals",
             "log_log",
@@ -238,7 +236,8 @@ def test_free_fit_is_black_and_shows_its_equation_below_the_axis(
     assert to_hex(fitted[0].get_color()) == "#000000"
     assert to_hex(axis.lines[0].get_color()) == "#e69f00"
     notes = "\n".join(text.get_text() for text in axis.figure.texts)
-    assert "(t)" in notes and "$t$ in s" in notes
+    assert "(t)" in notes
+    assert "$t$ in s" not in notes
     assert r"\tau" not in notes
     numbers = (
         ("3{,}25", "0{,}125", "1{,}6250")
@@ -247,10 +246,11 @@ def test_free_fit_is_black_and_shows_its_equation_below_the_axis(
     )
     assert all(number in notes for number in numbers)
     assert (r"\sigma" if metric == "SIGMA_POS" else r"\mathrm{ADE}") in notes
-    assert "in s" in notes and "in m" in notes
+    assert "Ergebnis in m" not in notes and "result in m" not in notes
+    assert "$R^2" in notes and "Fit-RMSE" in notes
     axis.figure.canvas.draw()
     renderer = axis.figure.canvas.get_renderer()
-    footer = [text for text in axis.figure.texts if "$t$ in s" in text.get_text()]
+    footer = [text for text in axis.figure.texts if r"\widehat" in text.get_text()]
     assert len(footer) == 1
     assert (
         footer[0].get_window_extent(renderer).y1
@@ -410,7 +410,7 @@ def test_negligible_offset_is_only_hidden_in_the_equation(offset, omitted):
     )
     axis = _axis(figures, "power_fit")
     footer = next(
-        text.get_text() for text in axis.figure.texts if "$t$ in s" in text.get_text()
+        text.get_text() for text in axis.figure.texts if r"\widehat" in text.get_text()
     )
     equation = footer.splitlines()[0]
     assert (" + " not in equation) is omitted
@@ -453,14 +453,14 @@ def test_unused_model_fits_do_not_change_the_displayed_analysis():
     assert len(axis.lines) == 2
 
 
-def test_exact_fit_residuals_and_grouped_exponents():
+def test_exact_fit_residuals():
     curves, fits = _inputs()
     figures = plot_growth_analysis(
         curves,
         fits,
         metrics=["ADE"],
         show=False,
-        plot_types=("residuals", "exponents"),
+        plot_types=("residuals",),
         plot_range_index=1,
     )
     residual_axis = _axis(figures, "residuals", range_index=1)
@@ -471,12 +471,6 @@ def test_exact_fit_residuals_and_grouped_exponents():
     for line in residuals:
         np.testing.assert_array_equal(line.get_xdata(), [2, 5, 9])
         np.testing.assert_allclose(line.get_ydata(), 0, atol=1e-12)
-    exponent_axis = _axis(figures, "exponents")
-    np.testing.assert_allclose(
-        [patch.get_height() for patch in exponent_axis.patches], 1.5
-    )
-    assert len(exponent_axis.patches) == 4
-    assert not exponent_axis.collections  # No invented confidence intervals.
 
 
 def test_log_plot_excludes_invalid_values_and_explains_offset():
@@ -512,7 +506,7 @@ def test_failed_fits_are_skipped_and_no_empty_figures_are_created():
         fits,
         metrics=["ADE"],
         show=False,
-        plot_types=("empirical", "power_fit", "exponents"),
+        plot_types=("empirical", "power_fit"),
     )
     assert len(figures) == 1
     assert {figure.get_label().split("_ade")[0] for figure, _ in figures} == {
@@ -526,33 +520,23 @@ def test_failed_fits_are_skipped_and_no_empty_figures_are_created():
     )
 
 
-def test_uncertainty_and_endpoint_rmse_share_meter_axis_and_coverage_is_prefix():
+def test_uncertainty_view_only_shows_growth_curves():
     curves, fits = _inputs()
     figures = plot_growth_analysis(
         curves,
-        fits.iloc[:0],
+        fits.assign(metric="SIGMA_POS"),
         metrics=["SIGMA_POS"],
         uncertainty=True,
         show=False,
         plot_language="en",
     )
-    axis = _axis(figures, "uncertainty", model="model_0_")
-    assert axis.get_ylabel().endswith("[m]")
-    np.testing.assert_allclose(
-        axis.lines[0].get_ydata(), curves.loc[curves.model == "IMM", "SIGMA_POS"]
-    )
-    np.testing.assert_allclose(
-        axis.lines[1].get_ydata(), curves.loc[curves.model == "IMM", "POSITION_RMSE"]
-    )
-    coverage = axis.figure.axes[1]
-    assert "through H" in coverage.get_ylabel()
-    np.testing.assert_allclose(coverage.lines[0].get_ydata(), 45)
-    np.testing.assert_allclose(coverage.lines[1].get_ydata(), 87)
-    assert {50, 90} <= {float(line.get_ydata()[0]) for line in coverage.lines[2:]}
-    assert (
-        "calibrat"
-        not in " ".join(text.get_text() for text in axis.figure.texts).lower()
-    )
+    assert len(figures) == 2
+    assert {figure.get_label().split("_sigma_pos")[0] for figure, _axis in figures} == {
+        "empirical",
+        "power_fit",
+    }
+    assert all(len(figure.axes) == 1 for figure, _axis in figures)
+    assert _axis(figures, "power_fit").get_ylabel().endswith("[m]")
 
 
 def test_missing_uncertainty_is_not_substituted_from_error_metrics():
@@ -581,13 +565,12 @@ def test_saved_figures_have_safe_distinct_names_and_leave_no_open_windows(tmp_pa
             "empirical",
             "reference",
             "power_fit",
-            "exponents",
             "residuals",
             "log_log",
         ),
     )
     outputs = list(tmp_path.glob("*.png"))
-    assert len(outputs) == len(figures) == 7
+    assert len(outputs) == len(figures) == 6
     assert all(re.fullmatch(r"[a-z0-9_]+\.png", path.name) for path in outputs)
     assert any("bayesian_ctrv_vi_t_7" in path.name for path in outputs)
     assert all(path.stat().st_size > 1000 for path in outputs)
@@ -603,25 +586,6 @@ def test_invalid_language_is_reported_before_creating_figures():
         plot_growth_analysis(
             curves, fits, metrics=["ADE"], plot_language="fr", show=False
         )
-
-
-def test_optional_exponent_intervals_are_drawn_only_when_finite_and_ordered():
-    curves, fits = _inputs()
-    fits["exponent_ci_lower"] = np.nan
-    fits["exponent_ci_upper"] = np.nan
-    free_indices = fits.index[fits.fit_function == "free_power"]
-    fits.loc[free_indices[0], ["exponent_ci_lower", "exponent_ci_upper"]] = [1.2, 1.8]
-    fits.loc[free_indices[1], ["exponent_ci_lower", "exponent_ci_upper"]] = [
-        1.0,
-        np.inf,
-    ]
-    fits.loc[free_indices[2], ["exponent_ci_lower", "exponent_ci_upper"]] = [1.8, 1.2]
-
-    figures = plot_growth_analysis(curves, fits, metrics=["ADE"], show=False)
-    axis = _axis(figures, "exponents")
-    assert len(axis.collections) == 1
-    segment = axis.collections[0].get_segments()[0]
-    np.testing.assert_allclose(segment[:, 1], [1.2, 1.8])
 
 
 def test_partial_interval_fit_is_not_presented_as_full_horizon_log_fit():
@@ -651,7 +615,7 @@ def test_multiple_windows_of_same_method_keep_distinct_related_colors():
 
 def test_many_figures_close_during_batch_generation():
     curves, fits = _inputs()
-    metrics = [f"METRIC_{index}" for index in range(9)]
+    metrics = [f"METRIC_{index}" for index in range(12)]
     for metric in metrics:
         curves[metric] = curves.ADE
     fits = pd.concat(
@@ -693,6 +657,8 @@ def test_numerically_overflowing_fit_is_skipped_without_empty_residual_figures()
         {"max_plots": 0},
         {"max_plots": 11},
         {"plot_types": ("unknown",)},
+        {"plot_types": ("exponents",)},
+        {"plot_types": ("uncertainty",)},
         {"plot_range_index": -1},
     ],
 )
@@ -704,18 +670,18 @@ def test_invalid_plot_selection_does_not_create_windows(options):
     assert plt.get_fignums() == before
 
 
-def test_uncertainty_panels_also_obey_the_window_limit():
+def test_uncertainty_growth_curves_obey_the_window_limit():
     curves, fits = _inputs()
     third = curves.loc[curves.model == "IMM"].assign(model="Another IMM")
     curves = pd.concat([curves, third], ignore_index=True)
     figures = plot_growth_analysis(
         curves,
-        fits.iloc[:0],
+        fits.assign(metric="SIGMA_POS"),
         metrics=("SIGMA_POS",),
         show=False,
-        plot_types=("uncertainty",),
+        plot_types=("empirical", "power_fit", "residuals"),
         max_plots=2,
     )
     assert len(figures) == 2
-    assert all(len(figure.axes) == 2 for figure, _axis in figures)
+    assert all(len(figure.axes) == 1 for figure, _axis in figures)
     assert not plt.get_fignums()

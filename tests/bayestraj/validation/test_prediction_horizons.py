@@ -414,6 +414,21 @@ def test_compact_exports_use_metadata_json_filename(tmp_path, monkeypatch):
     assert not (path.parent / "forecast_steps_metadata.json").exists()
 
 
+@pytest.mark.parametrize("method", ["imm", "smc", "vi", "mcmc"])
+def test_existing_compact_csvs_without_reference_source_remain_readable(
+    tmp_path, monkeypatch, method
+):
+    module, path, _ = _run_compact(tmp_path, monkeypatch, method)
+    expected = module.read_prediction_horizon_evaluations(path.parent)
+    data = pd.read_csv(path).drop(columns="reference_source")
+    legacy = tmp_path / "legacy_csvs"
+    legacy.mkdir()
+    data.to_csv(legacy / path.name, index=False)
+    actual = module.read_prediction_horizon_evaluations(legacy)
+    for label in expected:
+        pd.testing.assert_frame_equal(actual[label], expected[label])
+
+
 def test_compact_comparison_works_with_csvs_alone(tmp_path, monkeypatch):
     module = _module()
     for method in ("imm", "smc", "vi", "mcmc"):
