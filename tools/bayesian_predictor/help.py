@@ -31,7 +31,7 @@ POSTERIOR_HELP_SECTIONS = (
             ("File → Exit", "Exit Bayesian Predictor"),
             (
                 "View",
-                "Show or hide settings; select meters or kilometers; open plot display options",
+                "Show or hide settings, choose units, or open plot options; pause playback first",
             ),
             (
                 "Settings",
@@ -260,7 +260,7 @@ POSTERIOR_HELP_SECTIONS = (
             ),
             (
                 "Playback interval",
-                "View → Plot display → Playback changes the wait between steps during analysis. Smaller values play faster; computation can take longer.",
+                "Pause playback, then use View → Plot display → Playback to change the wait between steps. Smaller values play faster; computation can take longer.",
             ),
             (
                 "Metric selection",
@@ -272,7 +272,7 @@ POSTERIOR_HELP_SECTIONS = (
             ),
             (
                 "Metric Y axis",
-                "View → Metric Y axis selects linear (default) or symlog. Symlog supports zero and negative scores. Metric curves have no point markers; changing the scale reuses cached forecasts and preserves playback.",
+                "Pause playback, then use View → Metric Y axis to select linear (default) or symlog. Symlog supports zero and negative scores; changing the scale reuses cached forecasts.",
             ),
             (
                 "Reference trajectory",
@@ -332,16 +332,8 @@ POSTERIOR_HELP_SECTIONS = (
                 "Filled density region pooling draws across future steps; not a simultaneous probability band for the whole path",
             ),
             (
-                "Horizon density contours",
-                "Contour outlines of the pooled horizon density instead of a filled region",
-            ),
-            (
                 "Per-step density regions",
                 "Separate filled density regions for each future timestamp, preserving step-specific uncertainty",
-            ),
-            (
-                "Per-step density contours",
-                "Separate density contour outlines for each future timestamp",
             ),
             (
                 "Covariance ellipses",

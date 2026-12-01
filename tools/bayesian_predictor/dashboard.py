@@ -101,19 +101,15 @@ ANALYSIS_METRICS_MINIMUM_OBSERVATION_COUNT = 2
 FOLLOW_SHIP_VIEW_SPAN_METERS = 100.0
 COORDINATE_DISPLAY_MODES = ("m", "km")
 PREDICTION_REGION_STYLES = (
-    "funnel",
     "density_regions",
+    "funnel",
     "ellipses",
-    "horizon_density_contours",
-    "density_contours",
     "none",
 )
 PREDICTION_REGION_STYLE_DISPLAY_LABELS = {
-    "funnel": "Horizon density region",
     "density_regions": "Per-step density regions",
+    "funnel": "Horizon density region",
     "ellipses": "Covariance ellipses",
-    "horizon_density_contours": "Horizon density contours",
-    "density_contours": "Per-step density contours",
     "none": "No uncertainty region",
 }
 PREDICTION_REGION_STYLE_DISPLAY_OPTIONS = tuple(
@@ -1039,7 +1035,7 @@ class PosteriorDashboardNavigator:
         show_prediction_region_50=True,
         show_prediction_region_90=True,
         show_prediction_region_99=False,
-        prediction_region_style="funnel",
+        prediction_region_style="density_regions",
         follow_ship_view_span_m=FOLLOW_SHIP_VIEW_SPAN_METERS,
         metric_display_options=None,
         follow_metric_time=False,
@@ -1912,24 +1908,6 @@ class PosteriorDashboardNavigator:
                         annotate_time=False,
                         region_probabilities=region_probabilities,
                     )
-                elif self.prediction_region_style == "density_contours":
-                    legend_handles = (
-                        prediction_plotting._draw_prediction_density_contours(
-                            axis,
-                            display_posterior_draws,
-                            np.concatenate(([0.0], forecast.time_offsets_seconds)),
-                            annotate_time=False,
-                            region_probabilities=region_probabilities,
-                        )
-                    )
-                elif self.prediction_region_style == "horizon_density_contours":
-                    legend_handles = (
-                        prediction_plotting._draw_horizon_prediction_density_contours(
-                            axis,
-                            display_posterior_draws,
-                            region_probabilities=region_probabilities,
-                        )
-                    )
                 elif self.prediction_region_style == "density_regions":
                     legend_handles = (
                         prediction_plotting._draw_prediction_density_regions(
@@ -2305,7 +2283,7 @@ def create_sequential_posterior_dashboard_figure(
     show_prediction_region_50=True,
     show_prediction_region_90=True,
     show_prediction_region_99=False,
-    prediction_region_style="funnel",
+    prediction_region_style="density_regions",
     follow_ship_view_span_m=FOLLOW_SHIP_VIEW_SPAN_METERS,
     metric_display_options=None,
     follow_metric_time=False,

@@ -129,13 +129,11 @@ def create_menu_bar(app) -> None:
 
 
 def set_analysis_menu_enabled(app, enabled: bool, *, lock_header=False) -> None:
-    """Protect session settings while keeping live View controls available."""
+    """Protect session settings and lock menus during playback."""
     state = "normal" if enabled else "disabled"
     app._file_menu.entryconfigure(app._open_csv_menu_index, state=state)
     for index in range(app._menu_bar.index("end") + 1):
-        disabled = (lock_header and index != app._view_menu_index) or (
-            index == app._settings_menu_index and not enabled
-        )
+        disabled = lock_header or (index == app._settings_menu_index and not enabled)
         app._menu_bar.entryconfigure(index, state="disabled" if disabled else "normal")
 
 

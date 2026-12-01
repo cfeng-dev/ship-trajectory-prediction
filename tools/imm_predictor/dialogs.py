@@ -396,7 +396,7 @@ IMM_HELP_SECTIONS = (
             ("File \u2192 Exit", "Exit IMM Predictor"),
             (
                 "View",
-                "Show or hide settings; select meters or kilometers; open plot display options",
+                "Show or hide settings, choose units, or open plot options; pause playback first",
             ),
             (
                 "Settings",
@@ -589,7 +589,7 @@ IMM_HELP_SECTIONS = (
         (
             (
                 "Playback interval",
-                "View → Plot display → Playback changes the wait between steps during analysis. Apply updates the running playback; computation can take longer.",
+                "Pause playback, then use View → Plot display → Playback to change the wait between steps. Smaller values play faster; computation can take longer.",
             ),
             (
                 "Metrics",
@@ -613,7 +613,7 @@ IMM_HELP_SECTIONS = (
             ),
             (
                 "Prediction uncertainty",
-                "Choose horizon or per-step density regions/contours, covariance ellipses, or no region; toggle 50%, 90% and 99% separately",
+                "Show covariance ellipses at each forecast position or hide the region; toggle 50%, 90% and 99% separately",
             ),
             (
                 "Density regions",

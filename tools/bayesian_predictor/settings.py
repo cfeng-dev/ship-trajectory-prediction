@@ -216,7 +216,7 @@ def _defaults():
             "show_prediction_region_50": True,
             "show_prediction_region_90": True,
             "show_prediction_region_99": False,
-            "prediction_region_style": "funnel",
+            "prediction_region_style": "density_regions",
             "follow_ship_view_span_m": 100.0,
             "follow_metric_time": False,
             "metric_window_width": DEFAULT_METRIC_WINDOW_WIDTH,

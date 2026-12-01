@@ -836,17 +836,26 @@ def _imm_motion_stage(*, zero_variance=False):
     )
 
 
-@pytest.mark.parametrize(
-    "style",
-    [
+def test_imm_prediction_region_styles_only_allow_covariance_ellipses_or_none():
+    from imm_predictor.player import PREDICTION_REGION_STYLE_LABELS, IMMPlayerConfig
+
+    assert PREDICTION_REGION_STYLE_LABELS == {
+        "ellipses": "Covariance ellipses",
+        "none": "No uncertainty region",
+    }
+    for style in (
         "funnel",
         "density_regions",
-        "ellipses",
         "horizon_density_contours",
         "density_contours",
-    ],
-)
-def test_imm_route_shows_the_99_percent_region_only_when_selected(style):
+    ):
+        with pytest.raises(
+            ValueError, match="Unsupported prediction uncertainty style"
+        ):
+            IMMPlayerConfig(prediction_region_style=style)
+
+
+def test_imm_route_shows_selected_ellipses_and_can_hide_regions():
     from dataclasses import replace
 
     stage = replace(
@@ -858,7 +867,6 @@ def test_imm_route_shows_the_99_percent_region_only_when_selected(style):
         ),
     )
     view = _headless_imm_panels(stage)
-    view.store.config = replace(view.store.config, prediction_region_style=style)
     try:
         view._draw_route()
         labels = [text.get_text() for text in view.route_axis.get_legend().get_texts()]
@@ -872,6 +880,12 @@ def test_imm_route_shows_the_99_percent_region_only_when_selected(style):
                 for text in view.route_axis.get_legend().get_texts()
             )
             == 1
+        )
+        view.store.config = replace(view.store.config, prediction_region_style="none")
+        view._draw_route()
+        assert not any(
+            "Covariance ellipse" in text.get_text()
+            for text in view.route_axis.get_legend().get_texts()
         )
     finally:
         view.disable_navigation()
@@ -2534,7 +2548,7 @@ def test_plot_display_apply_commits_the_local_draft_and_closes():
     draft_variables = {
         key: _Value(key != "show_legend") for key in DISPLAY_OPTION_FIELDS
     } | {
-        "prediction_region_style": _Value("Per-step density contours"),
+        "prediction_region_style": _Value("Per-step density regions"),
         "follow_ship_view_span_m": _Value("250"),
         "metric_window_width": _Value("30"),
         "playback_interval_seconds": _Value("0.2"),
@@ -2558,7 +2572,7 @@ def test_plot_display_apply_commits_the_local_draft_and_closes():
     assert shared_variables["connect_sample_trajectories"].get() is True
     assert shared_variables["show_legend"].get() is False
     assert (
-        shared_variables["prediction_region_style"].get() == "Per-step density contours"
+        shared_variables["prediction_region_style"].get() == "Per-step density regions"
     )
     assert shared_variables["follow_ship_view_span_m"].get() == 250.0
     assert shared_variables["metric_window_width"].get() == 30.0
@@ -2817,9 +2831,7 @@ def imm_interaction_app(monkeypatch):
 
 def _assert_imm_menu_state(app, *, locked, active=True):
     for index, entry in enumerate(app._menu_bar.entries):
-        disabled = (locked and index != app._view_menu_index) or (
-            active and index == app._settings_menu_index
-        )
+        disabled = locked or (active and index == app._settings_menu_index)
         assert entry["state"] == ("disabled" if disabled else "normal")
     assert app._file_menu.entries[app._open_csv_menu_index]["state"] == (
         "disabled" if active else "normal"
@@ -3513,9 +3525,7 @@ def test_live_playback_preference_reaches_active_view():
 
 def _assert_header_menu_state(app, *, locked, analysis_active=True):
     for index, entry in enumerate(app._menu_bar.entries):
-        disabled = (locked and index != app._view_menu_index) or (
-            analysis_active and index == app._settings_menu_index
-        )
+        disabled = locked or (analysis_active and index == app._settings_menu_index)
         assert entry["state"] == ("disabled" if disabled else "normal"), entry["label"]
 
 

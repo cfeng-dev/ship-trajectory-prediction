@@ -2870,9 +2870,7 @@ def test_dashboard_display_options_hide_selected_trajectory_elements():
     "style",
     [
         "ellipses",
-        "density_contours",
         "density_regions",
-        "horizon_density_contours",
         "funnel",
     ],
 )
@@ -2918,67 +2916,7 @@ def test_dashboard_can_toggle_99_percent_region_without_changing_forecasts(
     assert loads == [1, 2]
 
 
-def test_dashboard_draws_density_contours_instead_of_covariance_ellipses():
-    dashboard = _load_dashboard_module()
-    angles = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)
-    posterior_positions = np.stack(
-        (
-            np.column_stack((10.0 + np.cos(angles), 20.0 + 0.5 * np.sin(angles))),
-            np.column_stack((14.0 + 1.5 * np.cos(angles), 23.0 + np.sin(angles))),
-        ),
-        axis=1,
-    )
-    forecast = dashboard.PosteriorDashboardForecast(
-        time_offsets_seconds=[10.0, 20.0],
-        median_positions=[[10.0, 20.0], [14.0, 23.0]],
-        sample_positions=posterior_positions[:4],
-        posterior_positions=posterior_positions,
-    )
-    figure = Figure(figsize=(11, 8))
-    FigureCanvasAgg(figure)
-    _, navigator = dashboard.create_sequential_posterior_dashboard_figure(
-        dashboard.PosteriorDashboardTrajectory(*([np.arange(4.0)] * 4)),
-        bayesian_model.BayesianCTRVPriors(),
-        lambda count: dashboard.PosteriorDashboardUpdate(
-            count,
-            _dashboard_samples(),
-            forecast=forecast,
-        ),
-        maximum_observation_count=4,
-        figure=figure,
-        prediction_count=2,
-        show_sample_trajectories=False,
-        prediction_region_style="density_contours",
-    )
-    try:
-        navigator.slider.set_val(2)
-        navigator.show_selected_observation_count(None)
-
-        contour_sets = [
-            collection
-            for collection in navigator.trajectory_axis.collections
-            if (collection.get_gid() or "").startswith(
-                "posterior-predictive-density-contour-"
-            )
-        ]
-        ellipse_regions = [
-            patch
-            for patch in navigator.trajectory_axis.patches
-            if (patch.get_gid() or "").startswith("posterior-predictive-region-")
-        ]
-        assert len(contour_sets) == 2
-        assert ellipse_regions == []
-        legend_labels = [
-            text.get_text()
-            for text in navigator.trajectory_axis.get_legend().get_texts()
-        ]
-        assert "Per-step density contour (50 %)" in legend_labels
-        assert "Per-step density contour (90 %)" in legend_labels
-    finally:
-        navigator.disconnect()
-
-
-def test_dashboard_factory_defaults_to_prediction_funnel():
+def test_dashboard_factory_defaults_to_per_step_density_regions():
     dashboard = _load_dashboard_module()
     figure = Figure(figsize=(11, 8))
     FigureCanvasAgg(figure)
@@ -2993,7 +2931,7 @@ def test_dashboard_factory_defaults_to_prediction_funnel():
         figure=figure,
     )
     try:
-        assert navigator.prediction_region_style == "funnel"
+        assert navigator.prediction_region_style == "density_regions"
     finally:
         navigator.disconnect()
 
@@ -3121,70 +3059,6 @@ def test_dashboard_draws_horizon_aggregated_prediction_funnel():
         assert per_time_regions == []
         assert "Horizon density region (50 %)" in legend_labels
         assert "Horizon density region (90 %)" in legend_labels
-    finally:
-        navigator.disconnect()
-
-
-def test_dashboard_draws_horizon_aggregated_density_contours():
-    """Render one pair of density contours across all forecast horizons."""
-    dashboard = _load_dashboard_module()
-    angles = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)
-    posterior_positions = np.stack(
-        (
-            np.column_stack((10.0 + np.cos(angles), 20.0 + 0.5 * np.sin(angles))),
-            np.column_stack((14.0 + 1.5 * np.cos(angles), 23.0 + np.sin(angles))),
-        ),
-        axis=1,
-    )
-    forecast = dashboard.PosteriorDashboardForecast(
-        time_offsets_seconds=[10.0, 20.0],
-        median_positions=[[10.0, 20.0], [14.0, 23.0]],
-        sample_positions=posterior_positions[:4],
-        posterior_positions=posterior_positions,
-    )
-    figure = Figure(figsize=(11, 8))
-    FigureCanvasAgg(figure)
-    _, navigator = dashboard.create_sequential_posterior_dashboard_figure(
-        dashboard.PosteriorDashboardTrajectory(*([np.arange(4.0)] * 4)),
-        bayesian_model.BayesianCTRVPriors(),
-        lambda count: dashboard.PosteriorDashboardUpdate(
-            count,
-            _dashboard_samples(),
-            forecast=forecast,
-        ),
-        maximum_observation_count=4,
-        figure=figure,
-        prediction_count=2,
-        show_sample_trajectories=False,
-        prediction_region_style="horizon_density_contours",
-    )
-    try:
-        navigator.slider.set_val(2)
-        navigator.show_selected_observation_count(None)
-
-        horizon_contours = [
-            collection
-            for collection in navigator.trajectory_axis.collections
-            if (collection.get_gid() or "").startswith(
-                "posterior-predictive-horizon-density-contour"
-            )
-        ]
-        per_time_contours = [
-            collection
-            for collection in navigator.trajectory_axis.collections
-            if (collection.get_gid() or "").startswith(
-                "posterior-predictive-density-contour-"
-            )
-        ]
-        legend_labels = [
-            text.get_text()
-            for text in navigator.trajectory_axis.get_legend().get_texts()
-        ]
-
-        assert len(horizon_contours) == 1
-        assert per_time_contours == []
-        assert "Horizon density contour (50 %)" in legend_labels
-        assert "Horizon density contour (90 %)" in legend_labels
     finally:
         navigator.disconnect()
 

@@ -32,11 +32,7 @@ PLAYBACK_INTERVAL_MS = 1_000
 FOLLOW_SHIP_VIEW_SPAN_METERS = 100.0
 CONFIDENCE_LEVELS = (0.5, 0.9)
 PREDICTION_REGION_STYLE_LABELS = {
-    "funnel": "Horizon density region",
-    "density_regions": "Per-step density regions",
     "ellipses": "Covariance ellipses",
-    "horizon_density_contours": "Horizon density contours",
-    "density_contours": "Per-step density contours",
     "none": "No uncertainty region",
 }
 PLOT_DISPLAY_OPTIONS = {

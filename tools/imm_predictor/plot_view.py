@@ -984,57 +984,17 @@ class IMMPlotView(tk.Frame):
         covariances = np.asarray(stage.forecast.position_covariances) * scale**2
         if style == "none" or not probabilities or not len(means):
             return []
-        if style == "ellipses":
-            for mean, covariance in zip(means, covariances, strict=True):
-                self._draw_covariance_ellipses(axis, mean, covariance, probabilities)
-            return [
-                Patch(
-                    facecolor=prediction_plotting.POSTERIOR_COLOR,
-                    edgecolor="none",
-                    alpha=_region_alpha(probability),
-                    label=f"Covariance ellipse ({100 * probability:g} %)",
-                )
-                for probability in probabilities
-            ]
-        # Fixed visualization samples of each Gaussian marginal. Their row
-        # pairing has no temporal meaning and is never drawn as sample paths.
-        normal_draws = np.random.default_rng(42).standard_normal((512, 2))
-        draws = np.stack(
-            [
-                mean
-                + normal_draws
-                @ np.linalg.cholesky(_regularize_covariance(covariance)).T
-                for mean, covariance in zip(means, covariances, strict=True)
-            ],
-            axis=1,
-        )
-        posterior_draws = (draws[:, :, 0], draws[:, :, 1])
-        if style in {"funnel", "horizon_density_contours"}:
-            draw = (
-                prediction_plotting._draw_horizon_prediction_density_regions
-                if style == "funnel"
-                else prediction_plotting._draw_horizon_prediction_density_contours
+        for mean, covariance in zip(means, covariances, strict=True):
+            self._draw_covariance_ellipses(axis, mean, covariance, probabilities)
+        return [
+            Patch(
+                facecolor=prediction_plotting.POSTERIOR_COLOR,
+                edgecolor="none",
+                alpha=_region_alpha(probability),
+                label=f"Covariance ellipse ({100 * probability:g} %)",
             )
-            return draw(axis, posterior_draws, region_probabilities=probabilities)
-        draw = (
-            prediction_plotting._draw_prediction_density_regions
-            if style == "density_regions"
-            else prediction_plotting._draw_prediction_density_contours
-        )
-        times = np.concatenate(
-            (
-                [0.0],
-                np.asarray(stage.forecast.time_seconds)
-                - stage.observation_time_seconds,
-            )
-        )
-        return draw(
-            axis,
-            posterior_draws,
-            times,
-            annotate_time=False,
-            region_probabilities=probabilities,
-        )
+            for probability in probabilities
+        ]
 
     def _draw_covariance_ellipses(self, axis, mean, covariance, probabilities) -> None:
         covariance = _regularize_covariance(covariance)

@@ -753,19 +753,26 @@ def test_bayesian_predictor_defaults_to_smc():
     assert settings.default_form_values()["data"]["inference_method"] == "smc"
 
 
-def test_bayesian_predictor_defaults_to_prediction_funnel():
-    assert settings.default_form_values()["data"]["prediction_region_style"] == "funnel"
+def test_bayesian_predictor_defaults_to_per_step_density_regions():
+    assert (
+        settings.default_form_values()["data"]["prediction_region_style"]
+        == "density_regions"
+    )
 
 
-def test_prediction_region_style_options_prioritize_prediction_funnel():
+def test_prediction_region_style_options_prioritize_per_step_density_regions():
     assert settings.PREDICTION_REGION_STYLE_DISPLAY_OPTIONS == (
-        "Horizon density region",
         "Per-step density regions",
+        "Horizon density region",
         "Covariance ellipses",
-        "Horizon density contours",
-        "Per-step density contours",
         "No uncertainty region",
     )
+
+
+@pytest.mark.parametrize("style", ("horizon_density_contours", "density_contours"))
+def test_removed_prediction_contour_styles_are_rejected(style):
+    with pytest.raises(ValueError, match="prediction_region_style must be"):
+        settings.normalize_prediction_region_style(style)
 
 
 def test_bayesian_predictor_defaults_to_no_added_position_noise():
@@ -1074,10 +1081,8 @@ def test_parse_settings_converts_playback_seconds_to_timer_milliseconds(form):
 @pytest.mark.parametrize(
     ("display_style", "normalized_style"),
     (
-        ("Per-step density contours", "density_contours"),
         ("Per-step density regions", "density_regions"),
         ("Covariance ellipses", "ellipses"),
-        ("Horizon density contours", "horizon_density_contours"),
         ("Horizon density region", "funnel"),
         ("No uncertainty region", "none"),
     ),
