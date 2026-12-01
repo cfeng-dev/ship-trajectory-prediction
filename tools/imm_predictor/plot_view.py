@@ -1168,7 +1168,7 @@ class IMMPlotView(tk.Frame):
         axis.clear()
         axis.set_facecolor("#FFFFFF")
         axis.grid(True, axis="y", color="#DCE5EC", linewidth=0.7)
-        axis.set_title("Forecast uncertainty", fontsize=11)
+        axis.set_title("Forecast position covariance", fontsize=11)
         if self.store.config.prediction_count == 0:
             axis.text(
                 0.5,
@@ -1195,23 +1195,15 @@ class IMMPlotView(tk.Frame):
         offsets = (
             np.asarray(stage.forecast.time_seconds) - stage.observation_time_seconds
         )
-        uncertainty = self.current_state.uncertainty
-        axis.plot(
-            offsets,
-            uncertainty.radius_50_meters,
-            marker="o",
-            color="#5A9C65",
-            label="50% radius",
-        )
-        axis.plot(
-            offsets,
-            uncertainty.radius_90_meters,
-            marker="o",
-            color="#D95F02",
-            label="90% radius",
-        )
+        covariances = self.current_state.uncertainty.position_covariances_m2
+        for values, label, color in (
+            (covariances[:, 0, 0], "Pxx", "#24557A"),
+            (covariances[:, 0, 1], "Pxy", "#D95F02"),
+            (covariances[:, 1, 1], "Pyy", "#5A9C65"),
+        ):
+            axis.plot(offsets, values, marker="o", color=color, label=label)
         axis.set_xlabel("Horizon [s]")
-        axis.set_ylabel("Equivalent radius [m]")
+        axis.set_ylabel("Covariance [m²]")
         axis.legend(loc="best", fontsize=8, framealpha=0.95)
 
     def destroy(self) -> None:

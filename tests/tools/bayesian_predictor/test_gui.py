@@ -1744,6 +1744,50 @@ def test_imm_panel_switch_preserves_stage_route_and_readable_layout(figure_size)
     assert not view.group_selector.active
 
 
+def test_imm_forecast_uncertainty_shows_all_position_covariance_components():
+    from dataclasses import replace
+
+    from imm_predictor.player import _forecast_uncertainty
+
+    covariances = np.array(
+        [
+            [[4.0, -1.0], [-1.0, 9.0]],
+            [[16.0, 3.0], [3.0, 25.0]],
+        ]
+    )
+    stage = replace(
+        _imm_motion_stage(),
+        forecast=SimpleNamespace(
+            time_seconds=np.array([3.0, 6.0]),
+            position_covariances=covariances,
+        ),
+    )
+    view = _headless_imm_panels(stage)
+    view.store.config = replace(view.store.config, prediction_count=2)
+    view.current_state = SimpleNamespace(
+        stage=stage, uncertainty=_forecast_uncertainty(stage)
+    )
+
+    try:
+        view._draw_uncertainty()
+        axis = view.uncertainty_axis
+        assert axis.get_title() == "Forecast position covariance"
+        assert axis.get_ylabel() == "Covariance [m²]"
+        assert [line.get_label() for line in axis.lines] == [
+            "Pxx",
+            "Pxy",
+            "Pyy",
+        ]
+        for line, expected in zip(
+            axis.lines, ([4.0, 16.0], [-1.0, 3.0], [9.0, 25.0]), strict=True
+        ):
+            np.testing.assert_array_equal(line.get_xdata(), [2.0, 5.0])
+            np.testing.assert_array_equal(line.get_ydata(), expected)
+    finally:
+        view.disable_navigation()
+        view.figure.clear()
+
+
 @pytest.mark.parametrize("selected_group", [0, 1])
 def test_imm_hiding_settings_shows_both_live_panel_groups_and_restores_selection(
     selected_group,
@@ -1850,7 +1894,7 @@ def test_imm_initially_hidden_settings_keep_both_groups_visible_after_resize(
     assert view.group_selector.ax.get_visible()
     assert view.group_selector.active
     assert view.mode_axis.get_title() == "Forecast mode probabilities"
-    assert view.uncertainty_axis.get_title() == "Forecast uncertainty"
+    assert view.uncertainty_axis.get_title() == "Forecast position covariance"
     assert "Forecast disabled (0 steps)" in [
         text.get_text() for text in view.mode_axis.texts
     ]

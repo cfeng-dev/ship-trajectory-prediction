@@ -629,7 +629,7 @@ IMM_HELP_SECTIONS = (
             ),
             (
                 "Forecast uncertainty",
-                "Equivalent-area circle radii of the 50% and 90% position ellipses in meters",
+                "Forecast position covariance components Pxx, Pxy and Pyy in square meters for each future position; Pxy can be negative. The trajectory plot shows the corresponding 50% and 90% ellipses",
             ),
             (
                 "Sampled IMM trajectories",

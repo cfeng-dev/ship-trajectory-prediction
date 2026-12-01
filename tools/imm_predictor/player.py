@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy.stats import chi2
 
 import bayestraj.inference.imm_adapter as imm_adapter
 import bayestraj.observations.br24 as br24
@@ -212,11 +211,9 @@ class IMMForecastMetrics:
 
 @dataclass(frozen=True, slots=True)
 class IMMForecastUncertainty:
-    """Forecast covariance summaries for the IMM uncertainty chart."""
+    """Forecast position covariance matrices for the IMM uncertainty chart."""
 
-    radius_50_meters: np.ndarray
-    radius_90_meters: np.ndarray
-    marginal_standard_deviations_meters: np.ndarray
+    position_covariances_m2: np.ndarray
 
 
 @dataclass(frozen=True, slots=True)
@@ -703,23 +700,12 @@ def _joint_coverage_counts(stages, reference) -> tuple[int, int, int]:
 
 
 def _forecast_uncertainty(stage: IMMPlayerStage) -> IMMForecastUncertainty:
-    """Summarize 2D Gaussian covariances for the display-only uncertainty view."""
+    """Cache the forecast position covariances for the uncertainty view."""
     if stage.forecast is None:
-        return IMMForecastUncertainty(np.empty(0), np.empty(0), np.empty((0, 2)))
-    covariances = _regularize_covariances(stage.forecast.position_covariances)
-    equivalent_radii = np.sqrt(np.sqrt(np.linalg.det(covariances)))
+        return IMMForecastUncertainty(np.empty((0, 2, 2)))
     return IMMForecastUncertainty(
-        radius_50_meters=np.sqrt(chi2.ppf(0.5, 2)) * equivalent_radii,
-        radius_90_meters=np.sqrt(chi2.ppf(0.9, 2)) * equivalent_radii,
-        marginal_standard_deviations_meters=np.sqrt(
-            np.diagonal(covariances, axis1=1, axis2=2)
-        ),
+        np.asarray(stage.forecast.position_covariances, dtype=float).copy()
     )
-
-
-def _regularize_covariances(covariances) -> np.ndarray:
-    """Use the same covariance floors as scoring and Gaussian ellipse plots."""
-    return validation_metrics.regularize_position_covariances(covariances)
 
 
 def _gaussian_log_density(actual, mean, covariance) -> float:
