@@ -675,21 +675,21 @@ def test_follow_ship_starts_with_a_focused_100m_view(follow_dashboard):
     posterior_line = navigator.posterior_axes[0].lines[-1]
 
     np.testing.assert_allclose(_view_limits(navigator).mean(axis=1), [10, -10])
-    assert np.max(np.diff(_view_limits(navigator), axis=1)) == pytest.approx(100)
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(100)
     assert navigator.posterior_axes[0].lines[-1] is posterior_line
     assert loads == [1]
 
     navigator.toggle_playback(None)
     navigator.advance_playback()
     np.testing.assert_allclose(_view_limits(navigator).mean(axis=1), [30, 20])
-    assert np.max(np.diff(_view_limits(navigator), axis=1)) == pytest.approx(100)
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(100)
     navigator.pause_playback()
     navigator.slider.set_val(3)
     navigator.show_selected_observation_count(None)
     np.testing.assert_allclose(_view_limits(navigator).mean(axis=1), [65, 5])
     navigator.handle_key_press(KeyEvent("key_press_event", figure.canvas, key="left"))
     np.testing.assert_allclose(_view_limits(navigator).mean(axis=1), [30, 20])
-    assert np.max(np.diff(_view_limits(navigator), axis=1)) == pytest.approx(100)
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(100)
     assert loads == [1, 2, 3]
 
 
@@ -760,7 +760,7 @@ def test_follow_ship_focus_uses_100m_in_km_display(follow_dashboard):
     navigator.show_selected_observation_count(None)
     navigator.set_coordinate_display_mode("km")
 
-    assert np.max(np.diff(_view_limits(navigator), axis=1)) == pytest.approx(0.1)
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(0.1)
 
 
 def test_follow_checkbox_click_does_not_navigate_and_disconnects(follow_dashboard):
@@ -1086,7 +1086,12 @@ def metric_dashboard(request):
 
 
 def _set_metric_display(
-    navigator, *, follow_metric_time=None, metric_window_width=None, **options
+    navigator,
+    *,
+    follow_metric_time=None,
+    metric_window_width=None,
+    follow_ship_view_span_m=None,
+    **options,
 ):
     navigator.set_display_options(
         **{
@@ -1113,6 +1118,11 @@ def _set_metric_display(
             if metric_window_width is None
             else {"metric_window_width": metric_window_width}
         ),
+        **(
+            {}
+            if follow_ship_view_span_m is None
+            else {"follow_ship_view_span_m": follow_ship_view_span_m}
+        ),
     )
 
 
@@ -1127,7 +1137,6 @@ def test_stacked_metric_view_selects_one_score_and_seeks_to_its_forecast(
     figure, navigator, loads = metric_dashboard
     navigator.slider.set_val(3)
     navigator.show_selected_observation_count(None)
-    initial_y_span = np.ptp(navigator.trajectory_axis.get_ylim())
     navigator.group_selector.set_active(2)
     metric_axis, other_axis = navigator.metric_axes
     figure.canvas.draw()
@@ -1138,6 +1147,7 @@ def test_stacked_metric_view_selects_one_score_and_seeks_to_its_forecast(
     assert metric_axis.bbox.x0 == pytest.approx(trajectory.x0)
     assert metric_axis.bbox.x1 == pytest.approx(trajectory.x1)
     assert metric_axis.get_legend_handles_labels()[1] == ["ADE"]
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(100)
     assert navigator.trajectory_axis.get_title() == ""
     assert navigator.follow_metric_time is False
     np.testing.assert_allclose(metric_axis.get_xlim(), [0, 20])
@@ -1150,10 +1160,19 @@ def test_stacked_metric_view_selects_one_score_and_seeks_to_its_forecast(
     figure.canvas.callbacks.process(event.name, event)
     assert navigator.observation_count == navigator.slider.val == 2
     assert loads == [1, 2, 3]
+    _set_metric_display(navigator, follow_ship_view_span_m=300)
+    figure.canvas.draw()
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(300)
+    assert np.ptp(navigator.trajectory_axis.get_xlim()) / 300 == pytest.approx(
+        navigator.trajectory_axis.bbox.width / navigator.trajectory_axis.bbox.height
+    )
+    figure.set_size_inches(8, 8)
+    figure.canvas.draw()
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(300)
     navigator.group_selector.set_active(0)
     figure.canvas.draw()
     assert not metric_axis.get_visible()
-    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(initial_y_span)
+    assert np.ptp(navigator.trajectory_axis.get_ylim()) == pytest.approx(300)
 
 
 def test_metrics_view_uses_two_history_panels_across_the_available_height(

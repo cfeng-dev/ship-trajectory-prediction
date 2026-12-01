@@ -370,6 +370,7 @@ class IMMPlotView(tk.Frame):
             self.figure.get_layout_engine().execute(
                 self.figure, keep_route_height=self.follow_ship_var.get()
             )
+            self._follow_ship_view_needs_focus = self.follow_ship_var.get()
         self._draw()
 
     def _selected_metric(self):
@@ -629,7 +630,7 @@ class IMMPlotView(tk.Frame):
         ratio = box_height / box_width
         if np.isclose(y_span / x_span, ratio, rtol=1e-9, atol=0):
             return
-        if y_span < ratio * x_span and not keep_height:
+        if y_span < ratio * x_span and not (keep_height or self.follow_ship_var.get()):
             half_span = ratio * x_span / 2
             center = y_limits.mean()
             limits = (center - half_span, center + half_span)
@@ -1106,8 +1107,8 @@ class IMMPlotView(tk.Frame):
             box_ratio = (position.height * self.figure.get_figheight()) / (
                 position.width * self.figure.get_figwidth()
             )
-            half_width = half_span / max(1.0, box_ratio)
-            half_height = half_span * min(1.0, box_ratio)
+            half_width = half_span / box_ratio
+            half_height = half_span
             axis.set_xlim(center[0] - half_width, center[0] + half_width)
             axis.set_ylim(center[1] - half_height, center[1] + half_height)
             self._follow_ship_view_needs_focus = False

@@ -809,7 +809,9 @@ def _fit_trajectory_limits_to_axes(axis, *, keep_height=False):
     ratio = box_height / box_width / float(aspect)
     if np.isclose(y_span / x_span, ratio, rtol=1e-9, atol=0):
         return
-    if y_span < ratio * x_span and not keep_height:
+    if y_span < ratio * x_span and not (
+        keep_height or getattr(axis, "_follow_ship", False)
+    ):
         half_span = ratio * x_span / 2
         center = y_limits.mean()
         limits = (center - half_span, center + half_span)
@@ -1488,6 +1490,9 @@ class PosteriorDashboardNavigator:
                         self.figure,
                         keep_trajectory_height=self.follow_checkbox.get_status()[0],
                     )
+                    self._follow_ship_view_needs_focus = (
+                        self.follow_checkbox.get_status()[0]
+                    )
                 self._draw()
                 return
         raise ValueError("The selected posterior group is unavailable.")
@@ -1788,6 +1793,7 @@ class PosteriorDashboardNavigator:
 
     def _center_trajectory_on_ship(self) -> None:
         """Translate the current viewport; preserve its spans and axis directions."""
+        self.trajectory_axis._follow_ship = self.follow_checkbox.get_status()[0]
         if not self.follow_checkbox.get_status()[0] or self.observation_count == 0:
             return
         axis = self.trajectory_axis
@@ -1815,8 +1821,8 @@ class PosteriorDashboardNavigator:
         box_ratio = (axes_position.height * self.figure.get_figheight()) / (
             axes_position.width * self.figure.get_figwidth()
         )
-        half_width = half_span_meters / max(1.0, box_ratio)
-        half_height = half_span_meters * min(1.0, box_ratio)
+        half_width = half_span_meters / box_ratio
+        half_height = half_span_meters
         current_x, current_y = position
         x_values, _ = self._display_coordinates(
             np.asarray([current_x - half_width, current_x + half_width]),

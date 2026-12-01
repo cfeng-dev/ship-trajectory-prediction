@@ -108,6 +108,7 @@ TRANSLATIONS = {
     "Show 99% posterior-predictive region": "99%-Posterior-Prädiktionsregion anzeigen",
     "Prediction uncertainty": "Prognoseunsicherheit",
     "Follow-ship view span [m]": "Ansichtsgröße beim Verfolgen [m]",
+    "Visible Y-axis range in meters for all views. The X-axis range adapts to the plot shape with equal spatial scale. Manual pan/zoom stays available; disable Follow ship to keep the view fixed.": "Sichtbare Spanne der Y-Achse in Metern für alle Ansichten. Die X-Achse passt sich dem Plotformat bei gleichem räumlichem Maßstab an. Manuelles Verschieben und Zoomen bleibt verfügbar; Schiff verfolgen deaktivieren, um die Ansicht festzuhalten.",
     "Speed: upper threshold [m/s]": "Geschwindigkeit: oberer Schwellenwert [m/s]",
     "Speed: tail probability": "Geschwindigkeit: Überschreitungswahrscheinlichkeit",
     "Turn rate: threshold [°/s]": "Drehrate: Schwellenwert [°/s]",

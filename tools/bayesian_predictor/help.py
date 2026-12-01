@@ -316,7 +316,7 @@ POSTERIOR_HELP_SECTIONS = (
             ),
             (
                 "Follow-ship view span",
-                "Viewport size in meters; manual pan/zoom stays available. Disable Follow ship to keep the view fixed",
+                "Visible Y-axis range in meters for all views. The X-axis range adapts to the plot shape with equal spatial scale. Manual pan/zoom stays available; disable Follow ship to keep the view fixed.",
             ),
         ),
     ),

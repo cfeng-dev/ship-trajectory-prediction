@@ -621,7 +621,7 @@ IMM_HELP_SECTIONS = (
             ),
             (
                 "Follow-ship view span",
-                "Initial viewport span in meters; subsequent manual zoom is retained",
+                "Visible Y-axis range in meters for all views. The X-axis range adapts to the plot shape with equal spatial scale; subsequent manual zoom is retained.",
             ),
             (
                 "Mode probabilities",

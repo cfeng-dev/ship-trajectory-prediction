@@ -1234,6 +1234,22 @@ def test_imm_single_metric_layout_and_forecast_selection(imm_metric_view):
     assert metric.bbox.x0 == pytest.approx(view.route_axis.bbox.x0)
     assert metric.bbox.x1 == pytest.approx(view.route_axis.bbox.x1)
     assert metric.get_xlim() == pytest.approx([0, 14])
+    view.follow_ship_var = _Value(True)
+    view._follow_ship_view_needs_focus = True
+    view._draw()
+    view.figure.canvas.draw()
+    assert np.ptp(view.route_axis.get_ylim()) == pytest.approx(100)
+    view.store.config = replace(view.store.config, follow_ship_view_span_meters=300)
+    view._follow_ship_view_needs_focus = True
+    view._draw()
+    view.figure.canvas.draw()
+    assert np.ptp(view.route_axis.get_ylim()) == pytest.approx(300)
+    assert np.ptp(view.route_axis.get_xlim()) / 300 == pytest.approx(
+        view.route_axis.bbox.width / view.route_axis.bbox.height
+    )
+    view.figure.set_size_inches(8, 8)
+    view.figure.canvas.draw()
+    assert np.ptp(view.route_axis.get_ylim()) == pytest.approx(300)
     view._metric_click(SimpleNamespace(inaxes=metric, button=1, xdata=2))
     assert view._observation_count() == view.slider.val == 2
 
@@ -2388,6 +2404,7 @@ def test_plot_display_window_closes_from_its_cancel_button(root):
                 "prediction_region_style": tk.StringVar(root, value="funnel"),
                 "follow_ship_view_span_m": tk.StringVar(root, value="600"),
                 "metric_window_width": tk.StringVar(root, value="60"),
+                "playback_interval_seconds": tk.StringVar(root, value="1"),
             }
         }
     )
