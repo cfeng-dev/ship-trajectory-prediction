@@ -31,13 +31,10 @@ uv sync --locked
 
 ### 1. Ship Simulator
 
-Use the interactive simulator to export one `time,x,y` CSV per simulation run,
-with samples every 2 simulated seconds and local positions in meters, ready for
-Bayesian Predictor. The simulation itself advances in 0.05-second steps.
-Repeated saves continue the current file; after Reset, choose a new filename.
-Use **Settings → Movement Parameters...** before starting or after Reset to
-adjust speed and turn limits. The display uses local meters or kilometers.
-Run it from the project root:
+The recorded trajectories used in this thesis come from non-public research
+data and are not tracked in Git. To make the predictors usable with shareable
+data, the simulator generates synthetic ship trajectories as `time,x,y` CSVs
+compatible with both Bayesian Predictor and IMM Predictor:
 
 ```bash
 uv run ship-simulator
@@ -45,33 +42,40 @@ uv run ship-simulator
 
 ### 2. Bayesian Predictor
 
-Inspect the ship's trajectory and Bayesian CTRV posterior updates in one desktop
-window. Run from the project root after synchronizing the environment:
+Use the graphical interface to run and inspect the Bayesian CTRV forecasting
+model developed in this thesis with Sequential Monte Carlo (SMC), variational
+inference (VI), or Markov chain Monte Carlo (MCMC):
 
 ```bash
 uv run bayesian-predictor
 ```
 
-Use **Language → English / Deutsch** to switch the interface and plot
-labels without restarting analysis. English is selected at startup.
-
-The built-in **Help** window describes the controls, settings, and keyboard
-shortcuts. SMC updates online. VI and MCMC repeatedly fit the latest observations
-within the configured window. For raw BR24 input, these windows count radar
-cycles, including cycles without an accepted detection. Each method associates
-raw detections using its own predicted state. Ground truth is reserved for evaluation.
-
 ### 3. IMM Predictor
 
-Inspect BR24 radar tracking and trajectory forecasts from the CV/CTRV/CA IMM:
+The **Interacting Multiple Model (IMM)** combines linear Kalman filters for CV
+and CA with an extended Kalman filter (EKF) for nonlinear CTRV motion. It
+provides radar tracking and trajectory forecasts as the baseline for comparison
+with the Bayesian CTRV model in this thesis:
 
 ```bash
 uv run imm-predictor
 ```
 
-The built-in **Help** window describes analysis setup, plot options, and
-keyboard shortcuts. The optional local IMM implementation at
-`external/IMM/br24_imm.py` and a BR24 tracking CSV are required for analysis.
+Requires `external/IMM/br24_imm.py`, a local Python adaptation of the existing
+MATLAB implementation provided by Prof. Reuter. The original MATLAB code was
+not developed as part of this thesis. Both the reference and its Python
+adaptation are kept in the Git-ignored `external/IMM/` directory.
+
+### 4. Evaluation Viewer
+
+Use the graphical interface to compare saved IMM and Bayesian CTRV evaluation
+results at common forecast origins. It displays metric histories and matched
+trajectory forecasts without fitting the models again; an observation CSV can
+optionally provide the observed trajectory:
+
+```bash
+uv run evaluation-viewer
+```
 
 ## Code Quality and Tests
 
