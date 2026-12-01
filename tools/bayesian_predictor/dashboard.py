@@ -1391,6 +1391,8 @@ class PosteriorDashboardNavigator:
 
     def _handle_mouse_press(self, event) -> None:
         self._slider_interaction_active = event.inaxes is self.slider.ax
+        if self._slider_interaction_active and self.is_playing:
+            self._playback_timer.stop()
         if (
             self.single_metric_layout
             and self.parameter_group == "metrics"
@@ -1410,7 +1412,9 @@ class PosteriorDashboardNavigator:
         if not self._slider_interaction_active:
             return
         self._slider_interaction_active = False
-        self.show_selected_observation_count(event)
+        self._show_observation_count(int(round(self.slider.val)))
+        if self.is_playing and not self._suspended:
+            self._playback_timer.start()
 
     def _show_observation_count(self, observation_count) -> None:
         self._requested_observation_count = observation_count

@@ -4376,6 +4376,56 @@ def test_manual_dashboard_navigation_pauses_playback(monkeypatch):
         plt.close(figure)
 
 
+def test_dragging_dashboard_slider_resumes_running_playback(monkeypatch):
+    dashboard = _load_dashboard_module()
+    fake_timer = _FakeTimer(interval=1_000)
+    monkeypatch.setattr(
+        FigureCanvasBase,
+        "new_timer",
+        lambda _canvas, *, interval, callbacks=None: fake_timer,
+    )
+    trajectory = dashboard.PosteriorDashboardTrajectory(
+        reference_x=[0.0, 1.0, 2.0, 3.0],
+        reference_y=[0.0, 1.0, 2.0, 3.0],
+        observed_x=[0.0, 1.0, 2.0, 3.0],
+        observed_y=[0.0, 1.0, 2.0, 3.0],
+    )
+    figure, navigator = dashboard.create_sequential_posterior_dashboard_figure(
+        trajectory,
+        bayesian_model.BayesianCTRVPriors(),
+        lambda count: dashboard.PosteriorDashboardUpdate(count, _dashboard_samples()),
+        maximum_observation_count=3,
+    )
+
+    try:
+        navigator.toggle_playback(None)
+        x, y = navigator.slider.ax.transAxes.transform((0.5, 0.5))
+        press = MouseEvent("button_press_event", figure.canvas, x, y, button=1)
+        release = MouseEvent("button_release_event", figure.canvas, x, y, button=1)
+
+        figure.canvas.callbacks.process("button_press_event", press)
+        assert fake_timer.stop_count == 1
+        navigator.slider.set_val(2)
+        figure.canvas.callbacks.process("button_release_event", release)
+
+        assert navigator.observation_count == 2
+        assert navigator.is_playing is True
+        assert navigator.playback_button.label.get_text() == "Pause"
+        assert fake_timer.start_count == 2
+        fake_timer.fire()
+        assert navigator.observation_count == 3
+        assert navigator.is_playing is False
+
+        figure.canvas.callbacks.process("button_press_event", press)
+        navigator.slider.set_val(1)
+        figure.canvas.callbacks.process("button_release_event", release)
+        assert navigator.observation_count == 1
+        assert navigator.is_playing is False
+        assert fake_timer.start_count == 2
+    finally:
+        plt.close(figure)
+
+
 @pytest.mark.parametrize("playback_interval_ms", [True, 1.5, 0, -1])
 def test_dashboard_rejects_invalid_playback_intervals(playback_interval_ms):
     dashboard = _load_dashboard_module()
