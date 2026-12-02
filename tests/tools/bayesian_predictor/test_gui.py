@@ -1280,6 +1280,7 @@ def test_imm_plot_dialog_applies_metric_drafts_atomically(imm_metric_view, monke
         name: _Value(getattr(dialog._config, name)) for name in PLOT_DISPLAY_OPTIONS
     }
     dialog._variables.update(
+        posterior_representation=_Value("mixture"),
         prediction_region_style=_Value("No uncertainty region"),
         follow_ship_view_span_meters=_Value("100"),
         metric_window_width=_Value("0"),
@@ -1299,6 +1300,7 @@ def test_imm_plot_dialog_applies_metric_drafts_atomically(imm_metric_view, monke
     assert len(applied) == 1 and closed == [True]
     assert applied[0].metric_window_width == 15 and applied[0].show_metric_fde is False
     assert applied[0].playback_interval_ms == 200
+    assert applied[0].posterior_representation == "mixture"
     assert (
         dialog._config.metric_window_width == 60
         and dialog._config.show_metric_fde is True
@@ -1425,29 +1427,6 @@ def test_imm_reference_points_toggle_redraws_without_restarting(coordinate_mode)
         np.testing.assert_allclose(line.get_xdata(), coordinates * scale)
         assert app.store is original_store
     np.testing.assert_array_equal(view.store.reference.x_meters, coordinates)
-
-
-def test_imm_posterior_representation_redraws_without_restarting():
-    from unittest.mock import Mock
-
-    from imm_predictor.gui import IMMPredictorApp
-
-    view = _headless_imm_panels(_imm_mixture_stage())
-    view._draw = Mock()
-    app = IMMPredictorApp.__new__(IMMPredictorApp)
-    app._closing = False
-    app.config = view.store.config
-    app.store, app.plot_view = view.store, view
-    app.posterior_representation_var = _Value("gaussian")
-    original_store = app.store
-
-    app.set_posterior_representation("mixture")
-
-    assert app.config.posterior_representation == "mixture"
-    assert app.store.config.posterior_representation == "mixture"
-    assert app.posterior_representation_var.get() == "mixture"
-    assert app.store is original_store
-    view._draw.assert_called_once_with()
 
 
 def test_imm_motion_panels_draw_fused_gaussian_marginals_in_display_units():
@@ -2889,7 +2868,6 @@ def imm_interaction_app(monkeypatch):
     app.settings_visible_var = _Value(True)
     app.coordinate_display_mode_var = _Value("m")
     app.metric_y_scale_var = _Value("linear")
-    app.posterior_representation_var = _Value("gaussian")
     plot = app.plot_view = _headless_imm_panels(None)
     plot._playing = plot._suspended = False
     plot._on_playback_change = app._update_menu_state
@@ -2922,18 +2900,14 @@ def _assert_imm_menu_state(app, *, locked, active=True):
     )
 
 
-def test_imm_posterior_representation_is_available_while_analysis_is_paused(
+def test_imm_posterior_representation_is_only_available_in_plot_display(
     imm_interaction_app,
 ):
     app = imm_interaction_app
     settings_menu = app._settings_menu
-    representation_menu = settings_menu.entry("Posterior representation")["menu"]
 
     assert settings_menu.entries[app._analysis_setup_menu_index]["state"] == "disabled"
-    assert [entry["label"] for entry in representation_menu.entries] == [
-        "Gaussian approximation (Moment matching)",
-        "Gaussian mixture",
-    ]
+    assert [entry["label"] for entry in settings_menu.entries] == ["Analysis setup..."]
 
 
 def test_imm_start_wires_resize_scroll_and_playback_notifications(monkeypatch):

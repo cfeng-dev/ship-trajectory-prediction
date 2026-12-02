@@ -11,6 +11,7 @@ from bayestraj.validation.runtime_plotting import METRIC_CURVES, METRIC_DISPLAY_
 
 from .player import (
     PLOT_DISPLAY_OPTIONS,
+    POSTERIOR_REPRESENTATION_LABELS,
     PREDICTION_REGION_STYLE_LABELS,
     IMMPlayerConfig,
 )
@@ -54,6 +55,9 @@ class PlaybackSettingsDialog:
             "prediction_region_style": tk.StringVar(
                 self.window,
                 value=PREDICTION_REGION_STYLE_LABELS[config.prediction_region_style],
+            ),
+            "posterior_representation": tk.StringVar(
+                self.window, value=config.posterior_representation
             ),
             "prediction_count": tk.StringVar(
                 self.window, value=str(config.prediction_count)
@@ -272,6 +276,19 @@ class PlaybackSettingsDialog:
             state="readonly",
             width=30,
         ).pack(fill="x", pady=(8, 3))
+        posterior_section = group(right, "Posterior representation")
+        for representation, label in POSTERIOR_REPRESENTATION_LABELS.items():
+            tk.Radiobutton(
+                posterior_section,
+                text=label,
+                value=representation,
+                variable=self._variables["posterior_representation"],
+                bg=CONTROL_BACKGROUND,
+                activebackground=CONTROL_BACKGROUND,
+                fg=TEXT_COLOR,
+                font=FONT,
+                anchor="w",
+            ).pack(fill="x", pady=3)
         metric_section = group(right, "Metric selection")
         self._metric_selector = ttk.Combobox(
             metric_section,
@@ -327,6 +344,9 @@ class PlaybackSettingsDialog:
                         for key, label in PREDICTION_REGION_STYLE_LABELS.items()
                         if label == self._variables["prediction_region_style"].get()
                     ),
+                    posterior_representation=self._variables[
+                        "posterior_representation"
+                    ].get(),
                     follow_ship_view_span_meters=float(
                         self._variables["follow_ship_view_span_meters"].get()
                     ),

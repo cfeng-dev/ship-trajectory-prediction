@@ -41,9 +41,6 @@ class IMMPredictorApp:
         self.settings_visible_var = tk.BooleanVar(root, value=True)
         self.coordinate_display_mode_var = tk.StringVar(root, value="m")
         self.metric_y_scale_var = tk.StringVar(root, value="linear")
-        self.posterior_representation_var = tk.StringVar(
-            root, value=self.config.posterior_representation
-        )
         self._settings_dialog: PlaybackSettingsDialog | None = None
         self._plot_settings_dialog: PlaybackSettingsDialog | None = None
         self._help_window: IMMHelpWindow | None = None
@@ -303,16 +300,6 @@ class IMMPredictorApp:
         if self.plot_view is not None:
             self.plot_view.set_metric_y_scale(scale)
 
-    def set_posterior_representation(self, representation: str) -> None:
-        """Redraw posterior marginals without changing the IMM session."""
-        config = replace(self.config, posterior_representation=representation)
-        self.config = config
-        self.posterior_representation_var.set(representation)
-        if self.store is not None:
-            self.store.config = config
-        if self.plot_view is not None:
-            self.plot_view._draw()
-
     def handle_key(self, event):
         """Route Predictor-style playback shortcuts outside editable controls."""
         if self._closing or self._error is not None or self.plot_view is None:
@@ -374,6 +361,7 @@ class IMMPredictorApp:
             replace(
                 self.config,
                 **{name: getattr(config, name) for name in PLOT_DISPLAY_OPTIONS},
+                posterior_representation=config.posterior_representation,
                 prediction_region_style=config.prediction_region_style,
                 follow_ship_view_span_meters=config.follow_ship_view_span_meters,
                 metric_window_width=config.metric_window_width,
@@ -387,6 +375,7 @@ class IMMPredictorApp:
         previous_session_config = replace(
             config,
             **{name: getattr(self.config, name) for name in PLOT_DISPLAY_OPTIONS},
+            posterior_representation=self.config.posterior_representation,
             prediction_region_style=self.config.prediction_region_style,
             follow_ship_view_span_meters=self.config.follow_ship_view_span_meters,
             metric_window_width=self.config.metric_window_width,
