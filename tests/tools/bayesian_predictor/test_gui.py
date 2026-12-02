@@ -1484,6 +1484,31 @@ def test_imm_motion_panels_default_to_fused_gaussian_when_mixture_is_available()
     ]
 
 
+def test_imm_gaussian_approximation_fills_curves_and_labels_only_speed():
+    view = _headless_imm_panels(_imm_motion_stage())
+    view._draw()
+
+    assert all(axis.collections for axis in view.motion_axes)
+    assert [text.get_text() for text in view.motion_axes[0].get_legend().get_texts()] == [
+        "Gaussian approximation"
+    ]
+    assert all(axis.get_legend() is None for axis in view.motion_axes[1:])
+    assert all(not axis.texts for axis in view.motion_axes[1:])
+
+
+def test_imm_gaussian_approximation_reuses_the_mixture_axis_range():
+    from dataclasses import replace
+
+    view = _headless_imm_panels(_imm_mixture_stage())
+    view._draw()
+    approximation_limits = view.motion_axes[0].get_xlim()
+
+    view.store.config = replace(view.store.config, posterior_representation="mixture")
+    view._draw()
+
+    assert approximation_limits == pytest.approx(view.motion_axes[0].get_xlim())
+
+
 def _imm_mixture_stage(*, weights=(0.2, 0.7, 0.1), point_mass=False, headings=None):
     from dataclasses import replace
 
@@ -1646,7 +1671,7 @@ def test_imm_point_mass_annotations_are_hidden_without_a_legend():
     assert len(axis.lines) == 1
 
 
-def test_imm_fused_only_fallback_remains_identified_without_a_legend():
+def test_imm_gaussian_approximation_remains_visible_without_a_legend():
     from dataclasses import replace
 
     view = _headless_imm_panels(_imm_motion_stage())
@@ -1654,7 +1679,8 @@ def test_imm_fused_only_fallback_remains_identified_without_a_legend():
     view._draw()
     for axis in view.motion_axes:
         assert axis.get_legend() is None
-        assert "Gaussian approximation" in [text.get_text() for text in axis.texts]
+        assert len(axis.lines) == 1
+        assert axis.collections
 
 
 @pytest.mark.parametrize("show_legend", [False, True])

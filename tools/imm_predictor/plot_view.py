@@ -33,20 +33,35 @@ PANEL_GROUP_LABELS = {
 }
 
 
+def _mixture_marginal_limits(mixture: IMMStateMixture, index, scale, point_span):
+    """Return the displayed extent of an IMM mixture marginal."""
+    _, means, sigmas = mixture.marginal_parameters(index)
+    means = means * scale
+    sigmas = sigmas * scale
+    continuous = sigmas > 0
+    if np.any(continuous):
+        return (
+            float(np.min(means - 5 * sigmas)),
+            float(np.max(means + 5 * sigmas)),
+        )
+    left, right = float(np.min(means)), float(np.max(means))
+    padding = max(point_span, 0.05 * (right - left))
+    return left - padding, right + padding
+
+
 def _draw_mixture_marginal(axis, mixture: IMMStateMixture, index, scale, point_span):
     """Draw the continuous density, omitting discrete probability annotations."""
     weights, means, sigmas = mixture.marginal_parameters(index)
-    means *= scale
-    sigmas *= scale
+    means = means * scale
+    sigmas = sigmas * scale
     continuous = sigmas > 0
+    left, right = _mixture_marginal_limits(mixture, index, scale, point_span)
     density_line = None
     point_masses = {}
     for mean, weight in zip(means[~continuous], weights[~continuous], strict=True):
         point_masses[float(mean)] = point_masses.get(float(mean), 0.0) + float(weight)
     if np.any(continuous):
         # A grid per component retains narrow peaks even beside broad components.
-        left = float(np.min(means - 5 * sigmas))
-        right = float(np.max(means + 5 * sigmas))
         span = max(right - left, point_span)
         grids = []
         for mean, sigma, weight in zip(
@@ -81,9 +96,7 @@ def _draw_mixture_marginal(axis, mixture: IMMStateMixture, index, scale, point_s
         axis.set_xlim(left, right)
         axis.set_ylim(bottom=0)
     else:
-        left, right = float(np.min(means)), float(np.max(means))
-        padding = max(point_span, 0.05 * (right - left))
-        axis.set_xlim(left - padding, right + padding)
+        axis.set_xlim(left, right)
         axis.set_ylim(0, 1.05)
         axis.set_ylabel("")
         axis.set_yticks([])
@@ -782,8 +795,20 @@ class IMMPlotView(tk.Frame):
                 mean = float(np.angle(np.exp(1j * mean)))
             mean *= scale
             sigma = float(np.sqrt(max(0.0, posterior.covariance[index, index])) * scale)
+            mixture_limits = (
+                _mixture_marginal_limits(mixture, index, scale, point_span)
+                if mixture is not None
+                else None
+            )
+            if index == 2 and mixture_limits is not None:
+                mixture_center = 0.5 * sum(mixture_limits)
+                mean += 360.0 * np.round((mixture_center - mean) / 360.0)
             if sigma == 0.0:
-                axis.set_xlim(mean - point_span, mean + point_span)
+                axis.set_xlim(
+                    mixture_limits
+                    if mixture_limits is not None
+                    else (mean - point_span, mean + point_span)
+                )
                 axis.set_yticks([])
                 axis.set_ylabel("")
                 axis.text(
@@ -806,18 +831,9 @@ class IMMPlotView(tk.Frame):
                     linewidth=2.0,
                     label="Gaussian approximation",
                 )
-                axis.set_xlim(x[0], x[-1])
+                axis.fill_between(x, density, color="#24557A", alpha=0.12)
+                axis.set_xlim(mixture_limits if mixture_limits is not None else (x[0], x[-1]))
                 axis.set_ylim(bottom=0.0)
-                if not show_legend:
-                    axis.text(
-                        0.98,
-                        0.96,
-                        "Gaussian approximation",
-                        transform=axis.transAxes,
-                        ha="right",
-                        va="top",
-                        fontsize=8,
-                    )
             if show_legend and sigma > 0:
                 axis.legend(loc="upper right", fontsize=8, framealpha=0.9)
 
