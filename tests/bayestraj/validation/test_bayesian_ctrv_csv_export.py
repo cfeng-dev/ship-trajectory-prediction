@@ -74,7 +74,9 @@ def test_export_keeps_one_ordered_schema_and_blank_inapplicable_diagnostics(
         row = next(reader)
     assert row["inference_method"] == method
     assert float(row["position_error_m"]) == 2.5
-    assert row["point_estimate"] == "mean"
+    assert "point_estimate" not in row
+    assert "inference_mode" not in row
+    assert "model_variant" not in row
     assert float(row["forecast_origin_seconds"]) == 49075.8
     assert float(row["horizon_seconds"]) == 2.7
     assert float(row["fit_runtime_seconds"]) == 1.25
@@ -115,6 +117,20 @@ def test_export_keeps_one_ordered_schema_and_blank_inapplicable_diagnostics(
     assert "evaluation_start_observation_count" not in row
     assert len(reader.fieldnames) == len(set(reader.fieldnames))
     pd.testing.assert_frame_equal(table, original)
+
+
+def test_export_does_not_create_metadata_for_the_fixed_mean_convention(tmp_path):
+    path = tmp_path / "smc.csv"
+    table = pd.DataFrame(
+        {
+            "inference_method": ["smc"],
+            "point_estimate": ["mean"],
+        }
+    )
+
+    assert evaluation.export_evaluation_csv(table, path)
+
+    assert not (tmp_path / "metadata.json").exists()
 
 
 def test_summary_uses_the_same_api_without_the_prediction_schema(tmp_path):

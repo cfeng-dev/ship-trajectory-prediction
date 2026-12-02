@@ -50,7 +50,9 @@ def _predictions(method, count):
                     y_actual=0.0,
                     x_median=origin + step + error,
                     y_median=0.0,
-                    point_estimate="median",
+                    x_mean=origin + step + error,
+                    y_mean=0.0,
+                    point_estimate="mean",
                     position_error_m=error,
                     energy_score_m=error / 2,
                     negative_log_predictive_density=step - 0.5,
@@ -329,8 +331,6 @@ def test_reader_requires_forecast_csvs_even_if_summary_exists(tmp_path):
     [
         ("configured_observation_count", 9),
         ("inference_method", "smc"),
-        ("inference_mode", "online"),
-        ("model_variant", "imm"),
         ("position_error_m", np.nan),
         ("joint_covered_90", 1.1),
         ("gaussian_energy_score_m", np.nan),
@@ -358,6 +358,7 @@ def test_reader_rejects_different_forecast_cohorts(result_dirs, change):
     elif change == "reference":
         table["x_actual"] += 1
         table["x_median"] += 1
+        table["x_mean"] += 1
     elif change == "incomplete":
         table = table.iloc[1:]
     else:

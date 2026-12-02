@@ -4,11 +4,9 @@ import argparse
 import dataclasses
 import hashlib
 import json
-import logging
 import os
 import re
 import time
-import uuid
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,7 +23,6 @@ import bayestraj.validation.bayesian_ctrv_workflow as bayesian_workflow
 import bayestraj.validation.cli as cli
 import bayestraj.validation.comparison as comparison
 import bayestraj.validation.imm_workflow as imm_workflow
-import bayestraj.validation.metrics as metrics
 import bayestraj.validation.rolling as rolling
 import bayestraj.validation.runtime_plotting as runtime_plotting
 
@@ -41,7 +38,6 @@ FORECAST_SUMMARY_FILENAME = "forecast_steps_summary.csv"
 METADATA_REPLACE_ATTEMPTS = 8
 COMPACT_FORMAT = "forecast_metrics_v1"
 COMPACT_METRIC_COLUMNS = (
-    "reference_source",
     "inference_method",
     "configured_observation_count",
     "observation_count",
@@ -49,7 +45,6 @@ COMPACT_METRIC_COLUMNS = (
     "forecast_origin_seconds",
     "horizon_steps",
     "horizon_seconds",
-    "point_estimate",
     "ade_m",
     "fde_m",
     "rmse_m",
@@ -99,12 +94,10 @@ def _forecast_metric_rows(
     first = table.iloc[0]
     rows = pd.DataFrame(index=np.arange(len(counts)), columns=columns)
     for field in (
-        "reference_source",
         "inference_method",
         "observation_count",
         "window_index",
         "forecast_origin_seconds",
-        "point_estimate",
         "fit_runtime_seconds",
         "converged",
         "mcmc_diagnostics_ok",
@@ -170,40 +163,21 @@ def _run_compact_evaluation(
     directory,
     counts,
     observation_count,
-    context,
     export_uncertainty: bool = False,
 ):
     """Flush one CSV batch after each fit; retain completed batches on interruption."""
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / _filename(method, observation_count)
-    data_file = Path(context["data_file"])
-    record = {
-        **context,
-        "format": COMPACT_FORMAT,
-        "export_uncertainty": export_uncertainty,
-        "inference_method": method,
-        "observation_count": observation_count,
-        "prediction_counts": list(counts),
-        "runtime_prediction_count": max(counts),
-        "forecast_run_id": uuid.uuid4().hex,
-        "point_estimate": "mean",
-        "student_t_degrees_of_freedom": metrics.STUDENT_T_DEGREES_OF_FREEDOM,
-        "data_sha256": hashlib.sha256(data_file.read_bytes()).hexdigest()
-        if data_file.is_file()
-        else None,
-        "status": "running",
-        "completed_forecast_count": 0,
-        "sha256": None,
-    }
     columns = COMPACT_METRIC_COLUMNS + (
         POSITION_UNCERTAINTY_COLUMNS if export_uncertainty else ()
     )
+    completed_forecast_count = 0
     with destination.open("w", encoding="utf-8", newline="") as stream:
         stream.write(pd.DataFrame(columns=columns).to_csv(index=False))
         stream.flush()
-        _store_compact_record(directory, destination.name, record)
 
         def save_forecast(table):
+            nonlocal completed_forecast_count
             rows = _forecast_metric_rows(
                 table, counts, export_uncertainty=export_uncertainty
             )
@@ -211,37 +185,20 @@ def _run_compact_evaluation(
                 return
             stream.write(rows.to_csv(index=False, header=False))
             stream.flush()
-            record["completed_forecast_count"] += 1
-            _store_compact_record(directory, destination.name, record)
+            completed_forecast_count += 1
 
-        try:
-            workflow(
-                **options,
-                on_forecast=save_forecast,
-                retain_predictions=False,
-                complete_forecasts_only=True,
+        workflow(
+            **options,
+            on_forecast=save_forecast,
+            retain_predictions=False,
+            complete_forecasts_only=True,
+        )
+        if not completed_forecast_count:
+            raise ValueError(
+                "No complete forecasts remain for the maximum prediction count."
             )
-            if not record["completed_forecast_count"]:
-                raise ValueError(
-                    "No complete forecasts remain for the maximum prediction count."
-                )
-        except BaseException:
-            record["status"] = "interrupted"
-            try:
-                _store_compact_record(directory, destination.name, record)
-            except OSError as metadata_error:
-                logging.getLogger(__name__).warning(
-                    "Could not record interrupted evaluation metadata for %s: %s. "
-                    "CSV rows already written remain available.",
-                    destination,
-                    metadata_error,
-                )
-            raise
-    record["status"] = "complete"
-    record["sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
-    _store_compact_record(directory, destination.name, record)
     print(
-        f"Saved {record['completed_forecast_count']} forecasts × {len(counts)} horizons: {destination}"
+        f"Saved {completed_forecast_count} forecasts × {len(counts)} horizons: {destination}"
     )
     return (destination,)
 
@@ -469,7 +426,6 @@ def run_prediction_horizon_evaluation(
         raise ValueError("credible_interval must lie between zero and one.")
     vi_config = inference.create_default_vi_config() if vi_config is None else vi_config
     directory = arguments.output_dir
-    records = _read_metadata(directory)
     print(f"\n=== {method.upper()}: forecast {maximum} future positions ===")
     current = dataclasses.replace(
         experiment,
@@ -503,15 +459,6 @@ def run_prediction_horizon_evaluation(
     )
     if export_uncertainty:
         workflow_options["include_position_covariance"] = True
-    context = {
-        "data_file": str(Path(data_file).resolve()),
-        "inference_seed": experiment.inference_seed,
-        "position_noise_std_m": experiment.position_noise_std_m,
-        "position_noise_seed": experiment.position_noise_seed,
-        "credible_interval": credible_interval,
-        "stride": stride,
-        "priors": dataclasses.asdict(priors),
-    }
     if compact:
         return _run_compact_evaluation(
             bayesian_workflow.run_bayesian_ctrv_evaluation,
@@ -521,17 +468,6 @@ def run_prediction_horizon_evaluation(
             counts=counts,
             observation_count=observation_count,
             export_uncertainty=export_uncertainty,
-            context={
-                **context,
-                "vi_config": vi_config,
-                "mcmc_config": inference.create_default_mcmc_config()
-                if mcmc_config is None
-                else mcmc_config,
-                "smc_config": dataclasses.asdict(
-                    inference.create_default_ctrv_smc_config()
-                ),
-                "student_t_scores": options.student_t_scores,
-            },
         )
     predictions, _summary = bayesian_workflow.run_bayesian_ctrv_evaluation(
         **workflow_options
@@ -542,8 +478,6 @@ def run_prediction_horizon_evaluation(
         directory=directory,
         counts=counts,
         observation_count=observation_count,
-        records=records,
-        context=context,
     )
 
 
@@ -597,7 +531,6 @@ def run_imm_prediction_horizon_evaluation(
     if not 0 < credible_interval < 1:
         raise ValueError("credible_interval must lie between zero and one.")
     directory = arguments.output_dir
-    records = _read_metadata(directory)
     options = cli.IMMEvaluationOptions(
         observation_count=2,
         prediction_count=max(counts),
@@ -614,16 +547,6 @@ def run_imm_prediction_horizon_evaluation(
         credible_interval=credible_interval,
         forecast_seed=forecast_seed,
     )
-    context = {
-        "data_file": str(Path(data_file).resolve()),
-        "inference_seed": forecast_seed,
-        "measurement_noise_std_m": measurement_noise_std_m,
-        "position_noise_std_m": 0.0,
-        "position_noise_seed": None,
-        "credible_interval": credible_interval,
-        "stride": stride,
-        "priors": None,
-    }
     if compact:
         return _run_compact_evaluation(
             imm_workflow.run_imm_evaluation,
@@ -633,7 +556,6 @@ def run_imm_prediction_horizon_evaluation(
             counts=counts,
             observation_count=options.observation_count,
             export_uncertainty=export_uncertainty,
-            context={**context, "student_t_scores": options.student_t_scores},
         )
     predictions, _summary = imm_workflow.run_imm_evaluation(**workflow_options)
     return _export_forecast_steps(
@@ -642,14 +564,10 @@ def run_imm_prediction_horizon_evaluation(
         directory=directory,
         counts=counts,
         observation_count=options.observation_count,
-        records=records,
-        context=context,
     )
 
 
-def _export_forecast_steps(
-    predictions, *, method, directory, counts, observation_count, records, context
-):
+def _export_forecast_steps(predictions, *, method, directory, counts, observation_count):
     """Keep model-specific CSV fields while sharing prefix and cohort semantics."""
     maximum = max(counts)
     table = _validated_predictions(predictions, method)
@@ -660,11 +578,11 @@ def _export_forecast_steps(
         raise ValueError(
             "No complete forecasts remain for the maximum prediction count."
         )
-    forecast_run_id = uuid.uuid4().hex
     outputs = []
     for count in counts:
         prefix = table.loc[table["horizon_step"] <= count].copy()
         prefix["prediction_count"] = count
+        prefix["runtime_prediction_count"] = maximum
         relative = Path(f"forecast_step_{count:02d}") / _filename(
             method, observation_count
         )
@@ -673,16 +591,6 @@ def _export_forecast_steps(
             imm_workflow.export_evaluation_csv(prefix, destination)
         elif not evaluation.export_evaluation_csv(prefix, destination):
             raise OSError(f"Could not export forecast CSV: {destination}")
-        records[relative.as_posix()] = {
-            **context,
-            "inference_method": method,
-            "observation_count": observation_count,
-            "prediction_count": count,
-            "runtime_prediction_count": maximum,
-            "forecast_run_id": forecast_run_id,
-            "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
-        }
-        _write_metadata(directory, records)
         outputs.append(destination)
     return tuple(outputs)
 
@@ -744,7 +652,6 @@ def _read_compact_metrics(path, record):
     """Validate CSV batches and use optional metadata for provenance checks."""
     table = pd.read_csv(path, float_precision="round_trip")
     required = set(COMPACT_METRIC_COLUMNS) - {
-        "reference_source",  # Older exports do not declare reference provenance.
         "student_t_negative_log_predictive_density",
         "student_t_energy_score_m",
         "converged",
@@ -776,12 +683,19 @@ def _read_compact_metrics(path, record):
         raise ValueError(
             "CSV path disagrees with inference_method or configured_observation_count."
         )
-    if table.point_estimate.nunique(dropna=False) != 1 or table.point_estimate.iloc[
-        0
-    ] not in {"mean", "median"}:
-        raise ValueError(
-            "point_estimate must contain one supported value: mean or median."
-        )
+    if "point_estimate" in table:
+        values = table.point_estimate
+        if values.nunique(dropna=False) != 1 or values.iloc[0] not in {
+            "mean",
+            "median",
+        }:
+            raise ValueError(
+                "point_estimate must contain one supported value: mean or median."
+            )
+        point_estimate = values.iloc[0]
+    else:
+        point_estimate = "mean"
+    table["point_estimate"] = point_estimate
     finite = (
         "window_index",
         "forecast_origin_seconds",
@@ -865,8 +779,6 @@ def _read_compact_metrics(path, record):
         )
         if method in {"vi", "mcmc"} and recorded_count != count:
             raise ValueError("configured_observation_count disagrees with metadata.")
-        if not table.point_estimate.eq(record.get("point_estimate")).all():
-            raise ValueError("point_estimate disagrees with metadata.")
         if tuple(record["prediction_counts"]) != counts or record.get(
             "runtime_prediction_count"
         ) != max(counts):
@@ -951,7 +863,6 @@ def _read_compact_evaluations(directory, paths, records):
         "position_noise_std_m",
         "credible_interval",
         "stride",
-        "point_estimate",
         "runtime_prediction_count",
         "inference_seed",
         "position_noise_seed",
@@ -1032,9 +943,7 @@ def read_prediction_horizon_evaluations(input_dir):
         record = records.get(relative)
         try:
             raw = pd.read_csv(path, float_precision="round_trip")
-            if record is None and not {"model_variant", "inference_method"}.issubset(
-                raw.columns
-            ):
+            if record is None and "inference_method" not in raw:
                 continue
             maximum, forecast_run_id = np.nan, None
             if record is not None:
@@ -1046,6 +955,16 @@ def read_prediction_horizon_evaluations(input_dir):
                 if len(methods) != 1:
                     raise ValueError("Each CSV requires one inference_method.")
                 method = methods.iloc[0]
+                runtime_counts = raw.get("runtime_prediction_count")
+                if runtime_counts is not None:
+                    values = pd.to_numeric(runtime_counts, errors="raise").dropna()
+                    if values.nunique() != 1:
+                        raise ValueError(
+                            "runtime_prediction_count must be one value per CSV."
+                        )
+                    maximum = _positive_integer(
+                        "runtime_prediction_count", values.iloc[0]
+                    )
             if method not in METHOD_LABELS:
                 raise ValueError("Unsupported inference_method.")
             table = _validated_predictions(raw, method)

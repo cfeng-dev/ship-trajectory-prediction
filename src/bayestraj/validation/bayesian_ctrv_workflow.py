@@ -444,7 +444,6 @@ def _run_evaluation(
             position_noise_std_m=experiment.position_noise_std_m,
             position_noise_seed=experiment.position_noise_seed,
         )
-        table["reference_source"] = reference_source
         table["window_cycle_count"] = specification.observation_count
         origin_index = specification.forecast_start_index - 1
         table["forecast_origin_x_route"] = noisy_route_x[origin_index]
@@ -511,12 +510,10 @@ def _run_br24_radar_evaluation(
         else br24_observations.read_br24_tracking_input(data_file)
     )
     reference = br24_observations.read_br24_tracking_reference(data_file)
-    reference_source = "ground_truth"
     if reference is None and associated_input:
         reference = br24_observations.position_trajectory_reference(
             observations_io.read_position_trajectory(data_file)
         )
-        reference_source = "observations"
     if reference is None:
         raise ValueError(
             "BR24 radar evaluation requires ground_truth_* columns for evaluation."
@@ -694,7 +691,6 @@ def _run_br24_radar_evaluation(
             position_noise_seed=experiment.position_noise_seed,
         )
         table["fit_runtime_seconds"] = fit_runtime_seconds
-        table["reference_source"] = reference_source
         if include_position_covariance:
             position_uncertainty.attach_predictive_position_covariance(table, fit)
         if on_forecast is not None:

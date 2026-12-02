@@ -93,6 +93,8 @@ def _table(model):
             "y_actual": 0.0,
             "x_median": actual_x + errors,
             "y_median": 0.0,
+            "x_mean": actual_x + errors,
+            "y_mean": 0.0,
             "position_error_m": errors,
             "energy_score_m": np.array([2.0, 4.0, 6.0, 10.0]) + (model == "imm"),
             "log_predictive_density": np.array([-1.0, -3.0, -5.0, -7.0])
@@ -121,6 +123,7 @@ def _write_model_csvs(directory):
         if method != "imm":
             table["position_error_m"] += index - 1
             table["x_median"] = table["x_actual"] + table["position_error_m"]
+            table["x_mean"] = table["x_actual"] + table["position_error_m"]
         # Labels must come from the configured variable, not the filename.
         path = directory / f"run_{index}.csv"
         table.to_csv(path, index=False)
@@ -400,6 +403,24 @@ def test_directory_comparison_keeps_multiple_window_sizes_and_duplicate_runs(tmp
     assert len(models) == 4
 
 
+def test_directory_comparison_derives_model_fields_and_defaults_to_mean(
+    tmp_path,
+):
+    paths = _write_model_csvs(tmp_path)
+    for path in paths.values():
+        table = pd.read_csv(path)
+        table["position_error_m"] *= 2
+        table["x_mean"] = table["x_actual"] + table["position_error_m"]
+        table["y_mean"] = table["y_actual"]
+        table = table.drop(columns="model_variant")
+        table.to_csv(path, index=False)
+
+    models = comparison.read_model_comparison_directory(tmp_path)
+
+    assert list(models) == MODEL_DISPLAY_ORDER
+    assert all(comparison._point_estimate_name(table) == "mean" for table in models.values())
+
+
 @pytest.mark.parametrize("problem", ["missing", "file", "empty", "one_forecast"])
 def test_directory_comparison_requires_a_directory_and_two_forecasts(tmp_path, problem):
     directory = tmp_path
@@ -421,9 +442,7 @@ def test_directory_comparison_requires_a_directory_and_two_forecasts(tmp_path, p
     [
         ("missing_column", "position_error_m"),
         ("method", "inference_method"),
-        ("variant", "model_variant"),
         ("window_count", "configured_observation_count"),
-        ("mixed_variants", "model_variant"),
     ],
 )
 def test_directory_comparison_reports_invalid_forecasts_with_the_filename(
@@ -435,13 +454,9 @@ def test_directory_comparison_reports_invalid_forecasts_with_the_filename(
         table = table.drop(columns="position_error_m")
     elif problem == "method":
         table["inference_method"] = "unsupported"
-    elif problem == "variant":
-        table["model_variant"] = "unsupported"
     elif problem == "window_count":
         table["inference_method"] = "vi"
         table["configured_observation_count"] = [4, 4, 5, 5]
-    else:
-        table.loc[0, "model_variant"] = "imm"
     table.to_csv(tmp_path / "broken.csv", index=False)
 
     with pytest.raises(ValueError, match=rf"broken.csv.*{message}"):
@@ -1282,7 +1297,6 @@ def test_comparison_does_not_truncate_different_complete_forecast_horizons():
         ("missing", "Missing"),
         ("nonfinite", "finite"),
         ("negative", "non-negative"),
-        ("wrong_model", "model_variant"),
         ("mixed_method", "inference_method"),
         ("nonstring_method", "inference_method"),
         ("wrong_method", "inference_method"),
@@ -1307,8 +1321,6 @@ def test_comparison_rejects_invalid_tables_before_plotting(problem, message):
         table.loc[0, "position_error_m"] = np.inf
     elif problem == "negative":
         table.loc[0, "position_error_m"] = -1
-    elif problem == "wrong_model":
-        table["model_variant"] = "imm"
     elif problem == "mixed_method":
         table.loc[0, "inference_method"] = "mcmc"
     elif problem == "nonstring_method":

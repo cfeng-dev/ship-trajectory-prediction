@@ -2,7 +2,6 @@
 
 import argparse
 import dataclasses
-import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -35,7 +34,6 @@ _DEFAULT_OUTPUT = _DefaultOutput()
 
 # Stable union of shared forecast fields and all method-specific diagnostics.
 PREDICTION_CSV_COLUMNS = (
-    "reference_source",
     "window_index",
     "window_start_index",
     "forecast_start_index",
@@ -48,7 +46,6 @@ PREDICTION_CSV_COLUMNS = (
     "y_median",
     "x_mean",
     "y_mean",
-    "point_estimate",
     "x_lower",
     "x_upper",
     "y_lower",
@@ -68,9 +65,8 @@ PREDICTION_CSV_COLUMNS = (
     "observation_count",
     "configured_observation_count",
     "prediction_count",
-    "inference_mode",
+    "runtime_prediction_count",
     "inference_method",
-    "model_variant",
     "converged",
     "mcmc_diagnostics_ok",
     "mcmc_rhat_max",
@@ -261,8 +257,7 @@ def run_observation_count_evaluation(
     Raw BR24 window sizes count cycles, including missed detections. Associated
     Cartesian input counts selected fixes and retains their original timestamps.
     Each CSV retains the existing actual-count columns and adds the configured
-    window size. Save provenance in metadata.json without changing the forecast
-    CSV schema. Return the exported paths; summaries are computed by comparison.
+    window size. Return the exported paths; summaries are computed by comparison.
     """
     if experiment.inference_method not in {"mcmc", "vi"}:
         raise ValueError("Observation-count evaluations support only MCMC and VI.")
@@ -307,7 +302,6 @@ def run_observation_count_evaluation(
     selected = tuple(window.window_index for window in windows)
     if vi_config is None:
         vi_config = inference.create_default_vi_config()
-    metadata = read_observation_count_metadata(arguments.output_dir)
     outputs = []
     for count in range(lower, upper + 1):
         current_experiment = dataclasses.replace(experiment, observation_count=count)
@@ -347,13 +341,6 @@ def run_observation_count_evaluation(
             selected_window_indices=selected,
             require_csv_export=True,
         )
-        _record_observation_count_metadata(
-            destination,
-            metadata,
-            data_file=data_file,
-            experiment=current_experiment,
-            credible_interval=credible_interval,
-        )
         outputs.append(destination)
     return tuple(outputs)
 
@@ -375,38 +362,6 @@ def read_observation_count_metadata(directory: str | Path) -> dict:
     ):
         raise ValueError(f"Invalid observation-count metadata: {path}")
     return content["evaluations"]
-
-
-def _record_observation_count_metadata(
-    destination, metadata, *, data_file, experiment, credible_interval
-):
-    """Atomically associate provenance with the exact exported forecast CSV."""
-    metadata[destination.name] = {
-        "data_file": str(Path(data_file).resolve()),
-        "inference_method": experiment.inference_method,
-        "inference_seed": experiment.inference_seed,
-        "observation_count": experiment.observation_count,
-        "prediction_count": experiment.prediction_count,
-        "credible_interval": credible_interval,
-        "position_noise_std_m": experiment.position_noise_std_m,
-        "position_noise_seed": experiment.position_noise_seed,
-        "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
-    }
-    for record in metadata.values():
-        for field, value in LEGACY_SCORE_DEFINITIONS.items():
-            if record.get(field) == value:
-                record.pop(field)
-    path = destination.parent / "metadata.json"
-    try:
-        with TemporaryDirectory(prefix=".bayestraj-metadata-", dir=path.parent) as work:
-            temporary = Path(work) / "metadata.json"
-            temporary.write_text(
-                json.dumps({"version": 1, "evaluations": metadata}, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            temporary.replace(path)
-    except OSError as error:
-        raise OSError(f"Could not export observation-count metadata: {path}") from error
 
 
 def _csv_output_path(
@@ -455,7 +410,10 @@ def validate_legacy_score_columns(table: pd.DataFrame) -> None:
 
 
 def export_evaluation_csv(
-    table: pd.DataFrame, output_path: str | Path, *, summary: bool = False
+    table: pd.DataFrame,
+    output_path: str | Path,
+    *,
+    summary: bool = False,
 ) -> bool:
     """Export evaluation results through the shared atomic CSV writer.
 
@@ -472,7 +430,14 @@ def export_evaluation_csv(
         if not summary:
             validate_legacy_score_columns(table)
             table = table.drop(
-                columns=["time", "forecast_origin_time", *LEGACY_SCORE_DEFINITIONS],
+                columns=[
+                    "time",
+                    "forecast_origin_time",
+                    "point_estimate",
+                    "inference_mode",
+                    "model_variant",
+                    *LEGACY_SCORE_DEFINITIONS,
+                ],
                 errors="ignore",
             ).rename(columns=metrics.GAUSSIAN_SCORE_CSV_NAMES)
             unknown = set(table.columns).difference(PREDICTION_CSV_COLUMNS)

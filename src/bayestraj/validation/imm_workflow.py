@@ -73,12 +73,22 @@ def run_evaluation(
     return predictions, summary
 
 
-def export_evaluation_csv(predictions: pd.DataFrame, output_csv: str | Path) -> None:
+def export_evaluation_csv(
+    predictions: pd.DataFrame,
+    output_csv: str | Path,
+) -> None:
     """Export IMM forecasts with their covariance and mode-probability fields."""
     output_path = Path(output_csv)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     exported = predictions.drop(
-        columns=["time", "forecast_origin_time"], errors="ignore"
+        columns=[
+            "time",
+            "forecast_origin_time",
+            "point_estimate",
+            "inference_mode",
+            "model_variant",
+        ],
+        errors="ignore",
     ).rename(columns=metrics.GAUSSIAN_SCORE_CSV_NAMES)
     exported.to_csv(output_path, index=False)
     print(f"\nSaved per-forecast IMM metrics: {output_path}")
@@ -221,7 +231,6 @@ def run_imm_evaluation(
             forecast_origin_position=tracker.estimated_position,
             forecast_runtime_seconds=forecast_runtime_seconds,
         )
-        table["reference_source"] = reference_source
         if on_forecast is not None:
             on_forecast(table)
         if retain_predictions:

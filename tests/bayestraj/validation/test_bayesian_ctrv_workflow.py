@@ -303,9 +303,8 @@ def test_bayesian_and_imm_evaluations_share_reference_times_and_csv_contract(
     expected = [12.0, 13.0, 13.0] if source == "no_reference" else [15.0, 16.0, 16.0]
     np.testing.assert_array_equal(aligned["Bayesian"]["x_actual"], expected)
     np.testing.assert_array_equal(aligned["IMM"]["x_actual"], expected)
-    expected_source = "observations" if source == "no_reference" else "ground_truth"
-    assert bayesian.reference_source.eq(expected_source).all()
-    assert imm.reference_source.eq(expected_source).all()
+    assert "reference_source" not in bayesian.columns
+    assert "reference_source" not in imm.columns
     np.testing.assert_allclose(aligned["IMM"]["horizon_seconds"], [5.2, 8.3, 3.1])
 
 
@@ -609,7 +608,7 @@ def test_forecast_metrics_start_at_two_with_batch_fit_or_smc(
         assert exported["vi_elbo_delta_mean"].isna().all()
 
     # Exercise the same CSV reader used by compare_bayesian_ctrv_imm.py.
-    imm = exported.assign(model_variant="imm", inference_method="imm")
+    imm = exported.assign(inference_method="imm")
     imm_csv = tmp_path / "imm.csv"
     imm.to_csv(imm_csv, index=False)
     variable = {
@@ -905,7 +904,7 @@ def test_processed_batch_evaluation_grows_then_slides_without_fitting_future_poi
         np.testing.assert_array_equal(
             predictions.x_actual_route, 100.0 + predictions.target_index
         )
-        assert predictions.reference_source.eq("ground_truth").all()
+        assert "reference_source" not in predictions.columns
 
 
 @pytest.mark.parametrize(

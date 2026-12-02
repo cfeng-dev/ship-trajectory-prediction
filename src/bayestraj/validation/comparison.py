@@ -42,22 +42,24 @@ NUMERIC_COLUMNS = (
 
 
 def _point_estimate_name(predictions):
-    """Read the declared point forecast; older CSVs evaluated their medians."""
-    if "point_estimate" not in predictions:
-        return "median"
-    values = predictions["point_estimate"]
-    if (
-        values.isna().any()
-        or values.nunique() != 1
-        or not values.isin(["mean", "median"]).all()
-    ):
-        raise ValueError("point_estimate must be one constant 'mean' or 'median'.")
-    return values.iloc[0]
+    """Read a legacy declaration; current forecast CSVs use the mean."""
+    if "point_estimate" in predictions:
+        values = predictions["point_estimate"]
+        if (
+            values.isna().any()
+            or values.nunique() != 1
+            or not values.isin(["mean", "median"]).all()
+        ):
+            raise ValueError("point_estimate must be one constant 'mean' or 'median'.")
+        return values.iloc[0]
+    return "mean"
 
 
 def _validate_table(predictions, model_variant):
     """Require finite forecasts and errors matching the declared point estimate."""
+    attributes = predictions.attrs.copy()
     predictions = predictions.copy()
+    predictions.attrs = attributes
     for name, csv_name in metrics.GAUSSIAN_SCORE_CSV_NAMES.items():
         if csv_name not in predictions:
             continue
@@ -90,7 +92,6 @@ def _validate_table(predictions, model_variant):
     required = {
         *numeric_columns,
         "inference_method",
-        "model_variant",
         "joint_covered_50",
         "joint_covered_90",
     }
@@ -103,6 +104,7 @@ def _validate_table(predictions, model_variant):
     table = predictions.drop(
         columns=list(evaluation.LEGACY_SCORE_DEFINITIONS), errors="ignore"
     )
+    table.attrs = attributes
     table = table.reset_index(drop=True)
     for name in numeric_columns:
         table[name] = pd.to_numeric(table[name], errors="raise")
@@ -121,10 +123,6 @@ def _validate_table(predictions, model_variant):
             raise ValueError(f"{name} must contain integers >= {lower_bound}.")
     if (table[["position_error_m", "fit_runtime_seconds"]] < 0).any().any():
         raise ValueError("Position errors and runtime must be non-negative.")
-    if table["model_variant"].isna().any() or set(table["model_variant"]) != {
-        model_variant
-    }:
-        raise ValueError(f"Expected model_variant={model_variant!r} in its CSV.")
     methods = table["inference_method"]
     if (
         methods.isna().any()
@@ -139,6 +137,7 @@ def _validate_table(predictions, model_variant):
         inference.CTRV_ROLLING_INFERENCE_METHODS
     ):
         raise ValueError(f"Unsupported Bayesian inference_method={methods.iloc[0]!r}.")
+    table["inference_mode"] = _inference_mode_for_method(methods.iloc[0])
     keys = ["forecast_origin_seconds", "horizon_step"]
     if table.duplicated(keys).any():
         raise ValueError("Duplicate forecast origin/horizon rows in an evaluation CSV.")
@@ -174,7 +173,9 @@ def _validate_table(predictions, model_variant):
         raise ValueError(
             f"position_error_m must match the saved {point_estimate} positions and reference."
         )
-    return table.sort_values(keys).reset_index(drop=True)
+    table = table.sort_values(keys).reset_index(drop=True)
+    table.attrs = attributes
+    return table
 
 
 def prepare_comparison(bayesian, imm):
@@ -196,12 +197,13 @@ def _align_forecasts(models):
         common = origins if common is None else np.intersect1d(common, origins)
     if common.size == 0:
         raise ValueError("The CSV files have no common forecast origin times.")
-    aligned = {
-        label: table[table["forecast_origin_seconds"].isin(common)].reset_index(
+    aligned = {}
+    for label, table in models.items():
+        matched = table[table["forecast_origin_seconds"].isin(common)].reset_index(
             drop=True
         )
-        for label, table in models.items()
-    }
+        matched.attrs = table.attrs.copy()
+        aligned[label] = matched
     reference_label, left = next(iter(aligned.items()))
     keys = ["forecast_origin_seconds", "horizon_step"]
     for label, right in aligned.items():
@@ -251,6 +253,24 @@ def _read_csv(path):
             "this comparison never starts either model."
         )
     return pd.read_csv(path, float_precision="round_trip")
+
+
+def _model_variant_for_method(method: str) -> str:
+    """Derive the model family from its required single inference method."""
+    if method == "imm":
+        return "imm"
+    if method in inference.CTRV_ROLLING_INFERENCE_METHODS:
+        return "bayesian"
+    raise ValueError(f"Unsupported inference_method={method!r}.")
+
+
+def _inference_mode_for_method(method: str) -> str:
+    """Derive the internal batch/online mode from one inference method."""
+    if method == "imm" or method in inference.ONLINE_INFERENCE_METHODS:
+        return "online"
+    if method in inference.BATCH_INFERENCE_METHODS:
+        return "batch"
+    raise ValueError(f"Unsupported inference_method={method!r}.")
 
 
 def read_comparison_csvs(
@@ -310,12 +330,12 @@ def read_model_comparison_directory(input_dir: str | Path):
             continue
         try:
             table = _read_csv(path)
-            if not {"model_variant", "inference_method"}.issubset(table.columns):
+            if "inference_method" not in table.columns:
                 continue
-            variants = table["model_variant"].drop_duplicates()
-            if len(variants) != 1 or variants.iloc[0] not in {"bayesian", "imm"}:
-                raise ValueError("model_variant must be one supported model per CSV.")
-            variant = variants.iloc[0]
+            methods = table["inference_method"].drop_duplicates()
+            if len(methods) != 1:
+                raise ValueError("Each CSV must have exactly one inference_method.")
+            variant = _model_variant_for_method(methods.iloc[0])
             table = _validate_table(table, variant)
             method = table["inference_method"].iloc[0]
             order, label = specs[variant, method]
@@ -374,8 +394,6 @@ def read_observation_count_evaluations(mcmc_dir=None, vi_dir=None):
             table = _validate_table(_read_csv(path), "bayesian")
             if (
                 table["inference_method"].iloc[0] != method
-                or "inference_mode" not in table
-                or not table["inference_mode"].eq("batch").all()
             ):
                 raise ValueError(
                     f"Expected batch {method.upper()} forecasts in {path}."
@@ -727,7 +745,7 @@ def run_model_comparison(
             for value, coverage in zip(display[column], coverage_rows, strict=True)
         ]
     print(display.to_string(index=False))
-    if any(table["model_variant"].iloc[0] == "imm" for table in models.values()):
+    if any(table["inference_method"].iloc[0] == "imm" for table in models.values()):
         distribution_note = (
             "For each forecast, Gaussian and Student-t NLPD use the same latent position "
             "mean and covariance. "
@@ -737,8 +755,8 @@ def run_model_comparison(
         )
         print(
             f"\nNote: {distribution_note}"
-            "Point errors use the point estimate recorded in each CSV "
-            "(legacy CSVs use coordinate-wise medians)."
+            "Point errors use the predictive mean; legacy CSVs may explicitly "
+            "declare a different point estimate."
         )
         for name, table in models.items():
             print(f"Point forecast for {name}: {_point_estimate_name(table)}")

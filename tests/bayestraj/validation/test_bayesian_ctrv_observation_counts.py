@@ -1,6 +1,5 @@
 """Observation-count sweeps reuse the rolling evaluation and CSV exporter."""
 
-import json
 import runpy
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.mark.parametrize("method", ["mcmc", "vi"])
 @pytest.mark.parametrize("source", ["associated", "raw", "positions"])
-def test_sweep_input_formats_preserve_common_origins_reference_and_metadata(
+def test_sweep_input_formats_preserve_common_origins_reference_without_metadata(
     tmp_path, monkeypatch, method, source
 ):
     times = np.array([49073.2, 49075.8, 49078.5, 49084.1, 49086.9, 49089.8])
@@ -172,10 +171,7 @@ def test_sweep_input_formats_preserve_common_origins_reference_and_metadata(
         np.testing.assert_array_equal(
             fits[0].measurement_covariances, [[[2.0, 0.25], [0.25, 1.0]]] * 2
         )
-    metadata = evaluation.read_observation_count_metadata(output)
-    assert all(
-        record["data_file"] == str(path.resolve()) for record in metadata.values()
-    )
+    assert not (output / "metadata.json").exists()
     assert not (output / "summary.csv").exists()
     summary = comparison.read_observation_count_evaluations(
         **{f"{method}_dir": output}
@@ -285,7 +281,7 @@ def _script(method):
 
 
 @pytest.mark.parametrize("method", ["mcmc", "vi"])
-def test_evaluation_exports_forecasts_and_metadata_without_creating_summary(
+def test_evaluation_exports_forecasts_without_creating_metadata_or_summary(
     tmp_path, sweep_run, method
 ):
     outputs = _script(method)["main"](
@@ -296,14 +292,9 @@ def test_evaluation_exports_forecasts_and_metadata_without_creating_summary(
     assert outputs == tuple(
         directory / f"bayesian_ctrv_{method}_{count:02d}.csv" for count in [2, 3]
     )
-    metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-    assert set(metadata["evaluations"]) == {path.name for path in outputs}
-    assert all(
-        record["inference_seed"] == 42 for record in metadata["evaluations"].values()
-    )
+    assert not (directory / "metadata.json").exists()
     for path in outputs:
         for name in ("nlpd_definition", "evaluation_definition"):
-            assert name not in metadata["evaluations"][path.name]
             assert name not in pd.read_csv(path, nrows=0)
 
 
@@ -339,7 +330,6 @@ def test_scripts_sweep_two_to_fifteen_with_common_origins_and_method_csvs(
     assert not (tmp_path / "results/associations").exists()
     assert sorted(path.name for path in output.iterdir()) == [
         *(f"bayesian_ctrv_{method}_{count:02d}.csv" for count in range(2, 16)),
-        "metadata.json",
     ]
     for count in range(2, 16):
         table = pd.read_csv(output / f"bayesian_ctrv_{method}_{count:02d}.csv")
@@ -373,8 +363,8 @@ def test_scripts_sweep_two_to_fifteen_with_common_origins_and_method_csvs(
     else:
         assert saved["mcmc_rhat_max"].isna().all()
     assert "per_horizon_table" not in saved
-    assert saved["inference_seed"].tolist() == [42] * 14
-    assert saved["data_file"].tolist() == [str(namespace["DATA_FILE"].resolve())] * 14
+    assert saved["inference_seed"].isna().all()
+    assert saved["data_file"].isna().all()
 
 
 @pytest.mark.parametrize("method", ["mcmc", "vi"])
@@ -572,104 +562,4 @@ def test_sweep_stops_on_csv_export_failure(tmp_path, monkeypatch, sweep_run):
         _script("vi")["main"](["--max-windows", "1"])
 
     assert len(sweep_run) == 1
-    assert not (
-        tmp_path / "results/inference_evaluation/bayesian_ctrv_vi/summary.csv"
-    ).exists()
-
-
-def test_sweep_stops_on_metadata_export_failure(tmp_path, monkeypatch, sweep_run):
-    original_replace = Path.replace
-
-    def replace(path, destination):
-        if Path(destination).name == "metadata.json":
-            raise OSError("metadata is read-only")
-        return original_replace(path, destination)
-
-    monkeypatch.setattr(Path, "replace", replace)
-
-    with pytest.raises(OSError, match="metadata"):
-        _script("vi")["main"](["--max-windows", "1"])
-
-    assert len(sweep_run) == 1
-    destination = tmp_path / "results/inference_evaluation/bayesian_ctrv_vi"
-    assert (destination / "bayesian_ctrv_vi_02.csv").is_file()
-    assert not (destination / "summary.csv").exists()
-
-
-@pytest.mark.parametrize(
-    "legacy_definition", ["gaussian_latent_2d_v1", "observation_predictive"]
-)
-def test_partial_sweeps_preserve_other_metadata_and_existing_summary(
-    tmp_path, sweep_run, legacy_definition
-):
-    namespace = _script("vi")
-    namespace["main"](
-        ["--min-observations", "2", "--max-observations", "3", "--max-windows", "1"]
-    )
-    directory = tmp_path / "results/inference_evaluation/bayesian_ctrv_vi"
-    (directory / "summary.csv").write_text("previous derived results", encoding="utf-8")
-    metadata_path = directory / "metadata.json"
-    previous = json.loads(metadata_path.read_text(encoding="utf-8"))
-    for record in previous["evaluations"].values():
-        record["nlpd_definition"] = legacy_definition
-        record["evaluation_definition"] = "gaussian_latent_2d_gl64_runtime_v2"
-    metadata_path.write_text(json.dumps(previous), encoding="utf-8")
-
-    namespace["main"](
-        ["--min-observations", "4", "--max-observations", "4", "--max-windows", "1"]
-    )
-
-    metadata = evaluation.read_observation_count_metadata(directory)
-    assert set(metadata) == {f"bayesian_ctrv_vi_{count:02d}.csv" for count in [2, 3, 4]}
-    for record in metadata.values():
-        assert "evaluation_definition" not in record
-    assert (directory / "summary.csv").read_text(
-        encoding="utf-8"
-    ) == "previous derived results"
-    if legacy_definition == "observation_predictive":
-        assert (
-            metadata["bayesian_ctrv_vi_02.csv"]["nlpd_definition"] == legacy_definition
-        )
-        assert "nlpd_definition" not in metadata["bayesian_ctrv_vi_04.csv"]
-        with pytest.raises(ValueError, match="nlpd_definition"):
-            comparison.read_observation_count_evaluations(vi_dir=directory)
-    else:
-        assert all("nlpd_definition" not in record for record in metadata.values())
-        table = comparison.read_observation_count_evaluations(vi_dir=directory)["VI"]
-        assert table["observation_count"].tolist() == [2, 3, 4]
-
-
-def test_rerunning_one_size_preserves_seed_provenance_for_other_sizes(
-    tmp_path, monkeypatch, sweep_run
-):
-    namespace = _script("mcmc")
-    namespace["main"](
-        ["--min-observations", "2", "--max-observations", "3", "--max-windows", "1"]
-    )
-    monkeypatch.setitem(
-        namespace["main"].__globals__,
-        "EXPERIMENT",
-        evaluation.dataclasses.replace(namespace["EXPERIMENT"], inference_seed=43),
-    )
-
-    namespace["main"](
-        ["--min-observations", "2", "--max-observations", "2", "--max-windows", "1"]
-    )
-
-    directory = tmp_path / "results/inference_evaluation/bayesian_ctrv_mcmc"
-    metadata = evaluation.read_observation_count_metadata(directory)
-    assert metadata["bayesian_ctrv_mcmc_02.csv"]["inference_seed"] == 43
-    assert metadata["bayesian_ctrv_mcmc_03.csv"]["inference_seed"] == 42
-    with pytest.raises(ValueError, match="inference_seed"):
-        comparison.read_observation_count_evaluations(mcmc_dir=directory)
-
-
-def test_invalid_metadata_stops_before_inference(tmp_path, sweep_run):
-    directory = tmp_path / "results/inference_evaluation/bayesian_ctrv_vi"
-    directory.mkdir(parents=True)
-    (directory / "metadata.json").write_text("{}", encoding="utf-8")
-
-    with pytest.raises(ValueError, match="metadata"):
-        _script("vi")["main"]([])
-
-    assert sweep_run == []
+    assert not (tmp_path / "results/inference_evaluation/bayesian_ctrv_vi/summary.csv").exists()
