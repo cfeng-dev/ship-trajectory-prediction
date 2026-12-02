@@ -35,6 +35,10 @@ PREDICTION_REGION_STYLE_LABELS = {
     "ellipses": "Covariance ellipses",
     "none": "No uncertainty region",
 }
+POSTERIOR_REPRESENTATION_LABELS = {
+    "gaussian": "Gaussian approximation (Moment matching)",
+    "mixture": "Gaussian mixture",
+}
 PLOT_DISPLAY_OPTIONS = {
     "show_legend": "Show legend",
     "show_recorded_trajectory": "Show reference trajectory",
@@ -61,6 +65,7 @@ class IMMPlayerConfig:
     prediction_count: int = PREDICTION_COUNT
     playback_interval_ms: int = PLAYBACK_INTERVAL_MS
     follow_ship_view_span_meters: float = FOLLOW_SHIP_VIEW_SPAN_METERS
+    posterior_representation: str = "gaussian"
     prediction_region_style: str = "ellipses"
     show_prediction_region_50: bool = True
     show_prediction_region_90: bool = True
@@ -111,6 +116,8 @@ class IMMPlayerConfig:
         object.__setattr__(self, "measurement_noise_std_m", measurement_noise)
         if self.prediction_region_style not in PREDICTION_REGION_STYLE_LABELS:
             raise ValueError("Unsupported prediction uncertainty style.")
+        if self.posterior_representation not in POSTERIOR_REPRESENTATION_LABELS:
+            raise ValueError("Unsupported posterior representation.")
         for name in PLOT_DISPLAY_OPTIONS:
             if not isinstance(getattr(self, name), bool):
                 raise TypeError(f"{name} must be a boolean.")

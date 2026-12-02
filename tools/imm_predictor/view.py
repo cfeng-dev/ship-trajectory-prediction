@@ -8,6 +8,8 @@ from tkinter import ttk
 
 from bayesian_predictor.view import _remove_windows_resize_frame
 
+from .player import POSTERIOR_REPRESENTATION_LABELS
+
 WINDOW_TITLE = "IMM — Ship Trajectory Predictor"
 WINDOW_BACKGROUND = "#F3F7FA"
 CONTROL_BACKGROUND = "#E3EFF6"
@@ -116,8 +118,19 @@ def create_menu_bar(app) -> None:
 
     settings_menu = tk.Menu(menu_bar, tearoff=False)
     settings_menu.add_command(label="Analysis setup...", command=app.show_settings)
+    app._analysis_setup_menu_index = settings_menu.index("end")
+    posterior_menu = tk.Menu(settings_menu, tearoff=False)
+    for representation, label in POSTERIOR_REPRESENTATION_LABELS.items():
+        posterior_menu.add_radiobutton(
+            label=label,
+            value=representation,
+            variable=app.posterior_representation_var,
+            command=lambda value=representation: app.set_posterior_representation(value),
+        )
+    settings_menu.add_cascade(label="Posterior representation", menu=posterior_menu)
     menu_bar.add_cascade(label="Settings", menu=settings_menu)
     app._settings_menu_index = menu_bar.index("end")
+    app._settings_menu = settings_menu
 
     help_menu = tk.Menu(menu_bar, tearoff=False)
     help_menu.add_command(label="Show Help", command=app.show_help)
@@ -133,8 +146,9 @@ def set_analysis_menu_enabled(app, enabled: bool, *, lock_header=False) -> None:
     state = "normal" if enabled else "disabled"
     app._file_menu.entryconfigure(app._open_csv_menu_index, state=state)
     for index in range(app._menu_bar.index("end") + 1):
-        disabled = lock_header or (index == app._settings_menu_index and not enabled)
+        disabled = lock_header
         app._menu_bar.entryconfigure(index, state="disabled" if disabled else "normal")
+    app._settings_menu.entryconfigure(app._analysis_setup_menu_index, state=state)
 
 
 def create_button(

@@ -75,7 +75,7 @@ def _draw_mixture_marginal(axis, mixture: IMMStateMixture, index, scale, point_s
                 / (sigma * np.sqrt(2 * np.pi))
             )
         (density_line,) = axis.plot(
-            x, density, color="#24557A", linewidth=2, label="Posterior density"
+            x, density, color="#24557A", linewidth=2, label="Gaussian mixture"
         )
         axis.fill_between(x, density, color="#24557A", alpha=0.12)
         axis.set_xlim(left, right)
@@ -744,7 +744,11 @@ class IMMPlotView(tk.Frame):
             axis.set_title(title, fontsize=11)
             axis.set_xlabel(xlabel)
             axis.set_ylabel("Density")
-            if posterior is None and mixture is None:
+            draw_mixture = (
+                self.store.config.posterior_representation == "mixture"
+                and mixture is not None
+            )
+            if posterior is None and not draw_mixture:
                 axis.text(
                     0.5,
                     0.5,
@@ -757,7 +761,7 @@ class IMMPlotView(tk.Frame):
                     color="#52616B",
                 )
                 continue
-            if mixture is not None:
+            if draw_mixture:
                 density_line = _draw_mixture_marginal(
                     axis,
                     mixture,
@@ -773,7 +777,10 @@ class IMMPlotView(tk.Frame):
                         framealpha=0.9,
                     )
                 continue
-            mean = float(posterior.mean[index] * scale)
+            mean = float(posterior.mean[index])
+            if index == 2:
+                mean = float(np.angle(np.exp(1j * mean)))
+            mean *= scale
             sigma = float(np.sqrt(max(0.0, posterior.covariance[index, index])) * scale)
             if sigma == 0.0:
                 axis.set_xlim(mean - point_span, mean + point_span)

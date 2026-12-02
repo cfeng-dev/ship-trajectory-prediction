@@ -1427,6 +1427,29 @@ def test_imm_reference_points_toggle_redraws_without_restarting(coordinate_mode)
     np.testing.assert_array_equal(view.store.reference.x_meters, coordinates)
 
 
+def test_imm_posterior_representation_redraws_without_restarting():
+    from unittest.mock import Mock
+
+    from imm_predictor.gui import IMMPredictorApp
+
+    view = _headless_imm_panels(_imm_mixture_stage())
+    view._draw = Mock()
+    app = IMMPredictorApp.__new__(IMMPredictorApp)
+    app._closing = False
+    app.config = view.store.config
+    app.store, app.plot_view = view.store, view
+    app.posterior_representation_var = _Value("gaussian")
+    original_store = app.store
+
+    app.set_posterior_representation("mixture")
+
+    assert app.config.posterior_representation == "mixture"
+    assert app.store.config.posterior_representation == "mixture"
+    assert app.posterior_representation_var.get() == "mixture"
+    assert app.store is original_store
+    view._draw.assert_called_once_with()
+
+
 def test_imm_motion_panels_draw_fused_gaussian_marginals_in_display_units():
     view = _headless_imm_panels(_imm_motion_stage())
     view._draw()
@@ -1446,6 +1469,18 @@ def test_imm_motion_panels_draw_fused_gaussian_marginals_in_display_units():
         "Speed posterior",
         "Heading posterior",
         "Turn-rate posterior",
+    ]
+
+
+def test_imm_motion_panels_default_to_fused_gaussian_when_mixture_is_available():
+    view = _headless_imm_panels(_imm_mixture_stage())
+    view._draw()
+
+    x, density = view.motion_axes[0].lines[0].get_data()
+    assert x[np.argmax(density)] == pytest.approx(4.0)
+    assert density[np.argmax(density)] == pytest.approx(1 / np.sqrt(2 * np.pi))
+    assert view.motion_axes[0].get_legend_handles_labels()[1] == [
+        "Gaussian approximation"
     ]
 
 
@@ -1476,7 +1511,10 @@ def _imm_mixture_stage(*, weights=(0.2, 0.7, 0.1), point_mass=False, headings=No
 
 
 def test_imm_motion_panels_preserve_weighted_mixture_peaks():
+    from dataclasses import replace
+
     view = _headless_imm_panels(_imm_mixture_stage())
+    view.store.config = replace(view.store.config, posterior_representation="mixture")
     view._draw()
     axis = view.motion_axes[0]
     x, density = axis.lines[0].get_data()
@@ -1487,7 +1525,7 @@ def test_imm_motion_panels_preserve_weighted_mixture_peaks():
     assert np.trapezoid(density, x) == pytest.approx(1, abs=1e-4)
     assert np.trapezoid(x * density, x) == pytest.approx(4.6, abs=1e-3)
     assert density[np.argmin(abs(x - 1))] > density[np.argmin(abs(x - 3))]
-    assert "Posterior density" in axis.get_legend_handles_labels()[1]
+    assert "Gaussian mixture" in axis.get_legend_handles_labels()[1]
 
 
 @pytest.mark.parametrize("mixture_backend", [False, True])
@@ -1496,10 +1534,12 @@ def test_imm_motion_panels_share_one_density_legend(mixture_backend):
 
     stage = _imm_mixture_stage() if mixture_backend else _imm_motion_stage()
     view = _headless_imm_panels(stage)
+    if mixture_backend:
+        view.store.config = replace(view.store.config, posterior_representation="mixture")
     view._draw()
     curves = [axis.lines[0].get_xydata().copy() for axis in view.motion_axes]
     expected_label = (
-        "Posterior density" if mixture_backend else "Gaussian approximation"
+        "Gaussian mixture" if mixture_backend else "Gaussian approximation"
     )
     for show_legend in (True, False, True):
         view.store.config = replace(view.store.config, show_legend=show_legend)
@@ -1516,9 +1556,12 @@ def test_imm_motion_panels_share_one_density_legend(mixture_backend):
 
 
 def test_imm_motion_panels_keep_cv_turn_rate_mass_separate_from_density():
+    from dataclasses import replace
+
     view = _headless_imm_panels(
         _imm_mixture_stage(weights=(0.6, 0.3, 0.1), point_mass=True)
     )
+    view.store.config = replace(view.store.config, posterior_representation="mixture")
     view._draw()
     axis = view.motion_axes[2]
     x, density = axis.lines[0].get_data()
@@ -1530,7 +1573,10 @@ def test_imm_motion_panels_keep_cv_turn_rate_mass_separate_from_density():
 
 
 def test_imm_motion_panels_refresh_the_model_weights_without_adding_axes():
+    from dataclasses import replace
+
     view = _headless_imm_panels(_imm_mixture_stage())
+    view.store.config = replace(view.store.config, posterior_representation="mixture")
     view._draw()
     x, density = view.motion_axes[0].lines[0].get_data()
     original = density[np.argmin(abs(x - 1))]
@@ -1545,9 +1591,12 @@ def test_imm_motion_panels_refresh_the_model_weights_without_adding_axes():
 
 
 def test_imm_heading_mixture_uses_one_local_branch_at_the_angle_boundary():
+    from dataclasses import replace
+
     view = _headless_imm_panels(
         _imm_mixture_stage(weights=(0.5, 0.5, 0), headings=(179, -179, 0))
     )
+    view.store.config = replace(view.store.config, posterior_representation="mixture")
     view._draw()
     axis = view.motion_axes[1]
     left, right = axis.get_xlim()
@@ -1572,6 +1621,7 @@ def test_imm_mixture_does_not_bridge_separated_narrow_peaks(sigma):
         posterior_mixture=IMMStateMixture([0.5, 0.5, 0], components),
     )
     view = _headless_imm_panels(stage)
+    view.store.config = replace(view.store.config, posterior_representation="mixture")
     view._draw()
     x, density = view.motion_axes[0].lines[0].get_data()
     assert np.interp(0.5, x, density) < 1e-6
@@ -1584,7 +1634,11 @@ def test_imm_point_mass_annotations_are_hidden_without_a_legend():
     view = _headless_imm_panels(
         _imm_mixture_stage(weights=(0.6, 0.3, 0.1), point_mass=True)
     )
-    view.store.config = replace(view.store.config, show_legend=False)
+    view.store.config = replace(
+        view.store.config,
+        show_legend=False,
+        posterior_representation="mixture",
+    )
     view._draw()
     axis = view.motion_axes[2]
     assert axis.get_legend() is None
@@ -2809,6 +2863,7 @@ def imm_interaction_app(monkeypatch):
     app.settings_visible_var = _Value(True)
     app.coordinate_display_mode_var = _Value("m")
     app.metric_y_scale_var = _Value("linear")
+    app.posterior_representation_var = _Value("gaussian")
     plot = app.plot_view = _headless_imm_panels(None)
     plot._playing = plot._suspended = False
     plot._on_playback_change = app._update_menu_state
@@ -2830,12 +2885,29 @@ def imm_interaction_app(monkeypatch):
 
 
 def _assert_imm_menu_state(app, *, locked, active=True):
-    for index, entry in enumerate(app._menu_bar.entries):
-        disabled = locked or (active and index == app._settings_menu_index)
+    for _index, entry in enumerate(app._menu_bar.entries):
+        disabled = locked
         assert entry["state"] == ("disabled" if disabled else "normal")
     assert app._file_menu.entries[app._open_csv_menu_index]["state"] == (
         "disabled" if active else "normal"
     )
+    assert app._settings_menu.entries[app._analysis_setup_menu_index]["state"] == (
+        "disabled" if active else "normal"
+    )
+
+
+def test_imm_posterior_representation_is_available_while_analysis_is_paused(
+    imm_interaction_app,
+):
+    app = imm_interaction_app
+    settings_menu = app._settings_menu
+    representation_menu = settings_menu.entry("Posterior representation")["menu"]
+
+    assert settings_menu.entries[app._analysis_setup_menu_index]["state"] == "disabled"
+    assert [entry["label"] for entry in representation_menu.entries] == [
+        "Gaussian approximation (Moment matching)",
+        "Gaussian mixture",
+    ]
 
 
 def test_imm_start_wires_resize_scroll_and_playback_notifications(monkeypatch):
