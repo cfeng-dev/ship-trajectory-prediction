@@ -221,14 +221,14 @@ def test_compact_uncertainty_csv_roundtrip_is_optional(
             **common,
         )
     path = outputs[0]
-    record = prediction_horizons._read_metadata(path.parent)[path.name]
-    table, read_method, _ = prediction_horizons._read_compact_metrics(path, record)
+    assert not (path.parent / "metadata.json").exists()
+    exported = pd.read_csv(path)
+    table, read_method, _ = prediction_horizons._read_compact_metrics(path, None)
     assert read_method == method
-    assert record["export_uncertainty"] is export_uncertainty
     if export_uncertainty:
         np.testing.assert_allclose(table.position_sigma_m, [3, 5])
     else:
-        assert tuple(table.columns) == prediction_horizons.COMPACT_METRIC_COLUMNS
+        assert tuple(exported.columns) == prediction_horizons.COMPACT_METRIC_COLUMNS
     assert prediction_horizons.read_prediction_horizon_evaluations(path.parent)
 
 

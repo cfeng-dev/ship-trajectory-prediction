@@ -14,6 +14,7 @@ from matplotlib.widgets import Button, CheckButtons, RadioButtons, Slider
 from scipy.stats import chi2
 
 from bayestraj.validation import (
+    metrics,
     prediction_plotting,
 )
 from bayestraj.validation import (
@@ -1196,9 +1197,9 @@ class IMMPlotView(tk.Frame):
 
 
 def _regularize_covariance(covariance) -> np.ndarray:
+    """Match the covariance regularization used by IMM scoring and coverage."""
     covariance = np.asarray(covariance, dtype=float)
-    eigenvalues, eigenvectors = np.linalg.eigh(0.5 * (covariance + covariance.T))
-    return (eigenvectors * np.maximum(eigenvalues, 1e-12)) @ eigenvectors.T
+    return metrics.regularize_position_covariances(covariance[None, :, :])[0]
 
 
 def _region_alpha(probability: float) -> float:

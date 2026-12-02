@@ -197,7 +197,7 @@ def test_gaussian_position_density_regularizes_degenerate_covariance_consistentl
 
 
 def test_imm_visual_covariances_use_the_shared_relative_floor():
-    from imm_predictor import player
+    from imm_predictor import plot_view
 
     from bayestraj.validation import imm_workflow
 
@@ -205,9 +205,9 @@ def test_imm_visual_covariances_use_the_shared_relative_floor():
     for regularize in (
         metrics.regularize_position_covariances,
         imm_workflow._regularize_covariances,
-        player._regularize_covariances,
     ):
         assert regularize(covariance)[0, 1, 1] == pytest.approx(1e-6)
+    assert plot_view._regularize_covariance(covariance[0])[1, 1] == pytest.approx(1e-6)
 
 
 @pytest.mark.parametrize("noise", [None, 0.1, 100.0])

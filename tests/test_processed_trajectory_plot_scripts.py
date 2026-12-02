@@ -299,11 +299,14 @@ def test_imm_run_button_exports_the_same_early_forecast_origins_as_bayesian(
     monkeypatch.setitem(settings, "OUTPUT_DIR", output.parent)
     monkeypatch.setitem(settings, "SHOW_ROLLING_DIAGNOSTICS_PLOT", False)
     monkeypatch.setitem(settings, "MAX_WINDOWS", 2)
-    cycles = (
-        imm_workflow.br24.read_br24_tracking_input(settings["DATA_FILE"])
-        if imm_workflow.br24.is_br24_tracking_input(settings["DATA_FILE"])
-        else imm_workflow.br24.read_br24_associated_input(settings["DATA_FILE"])
-    )
+    try:
+        cycles = (
+            imm_workflow.br24.read_br24_tracking_input(settings["DATA_FILE"])
+            if imm_workflow.br24.is_br24_tracking_input(settings["DATA_FILE"])
+            else imm_workflow.br24.read_br24_associated_input(settings["DATA_FILE"])
+        )
+    except PermissionError:
+        pytest.skip("Optional local IMM/BR24 input is not readable")
     bayesian = runpy.run_path(
         PROJECT_ROOT / "scripts/model_evaluation/bayesian_ctrv.py"
     )

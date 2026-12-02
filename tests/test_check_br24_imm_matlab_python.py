@@ -381,7 +381,10 @@ def test_python_trace_processes_real_br24_cycles_when_available():
     module = runpy.run_path(SCRIPT)
     if not module["IMM_PYTHON"].is_file() or not module["INPUT_CSV"].is_file():
         pytest.skip("Optional IMM implementation or BR24 dataset is not available")
-    cycles = read_br24_tracking_input(module["INPUT_CSV"])
+    try:
+        cycles = read_br24_tracking_input(module["INPUT_CSV"])
+    except PermissionError:
+        pytest.skip("Optional BR24 dataset is not readable")
 
     trace = checks.track_python_trace(cycles, imm_python=module["IMM_PYTHON"])
 
