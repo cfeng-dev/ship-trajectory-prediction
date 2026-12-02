@@ -20,6 +20,7 @@ from bayestraj.validation.cli import IMMEvaluationOptions
 # The IMM forecast covariance is the complete predictive position uncertainty.
 # This small numerical floor only makes the Gaussian log density well defined.
 RESIDUAL_POSITION_NOISE_FLOOR_M = 1e-6
+IMM_EVALUATION_FILENAME = "imm.csv"
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,14 +49,14 @@ def run_evaluation(
     *,
     data_file: str | Path,
     imm_python: str | Path,
-    output_csv: str | Path,
+    output_dir: str | Path,
     prediction_count: int,
     max_windows: int | None,
     show_rolling_diagnostics_plot: bool,
     description: str | None = None,
     argv=None,
 ) -> tuple[pd.DataFrame, IMMRollingSummary]:
-    """Parse script settings, evaluate IMM, export metrics, and show diagnostics."""
+    """Parse script settings, evaluate IMM, and export ``imm.csv``."""
     options = cli.parse_imm_evaluation_arguments(
         description=description,
         prediction_count=prediction_count,
@@ -67,7 +68,7 @@ def run_evaluation(
         imm_python=imm_python,
         options=options,
     )
-    export_evaluation_csv(predictions, output_csv)
+    export_evaluation_csv(predictions, Path(output_dir) / IMM_EVALUATION_FILENAME)
     if options.show_plot and show_rolling_diagnostics_plot:
         runtime_plotting.plot_imm_rolling_diagnostics(predictions)
     return predictions, summary

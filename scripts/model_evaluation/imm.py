@@ -18,7 +18,7 @@ def main(argv=None):
     return evaluation.run_evaluation(
         data_file=DATA_FILE,
         imm_python=IMM_PYTHON,
-        output_csv=OUTPUT_DIR / "imm.csv",
+        output_dir=OUTPUT_DIR,
         prediction_count=PREDICTION_COUNT,
         max_windows=MAX_WINDOWS,
         show_rolling_diagnostics_plot=SHOW_ROLLING_DIAGNOSTICS_PLOT,

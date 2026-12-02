@@ -40,7 +40,7 @@ def test_imm_main_delegates_header_settings_and_return_value(tmp_path, monkeypat
         dict(
             data_file=module["DATA_FILE"],
             imm_python=module["IMM_PYTHON"],
-            output_csv=tmp_path / "imm.csv",
+            output_dir=tmp_path,
             prediction_count=module["PREDICTION_COUNT"],
             max_windows=module["MAX_WINDOWS"],
             show_rolling_diagnostics_plot=module["SHOW_ROLLING_DIAGNOSTICS_PLOT"],
@@ -180,7 +180,7 @@ def test_imm_associated_evaluation_uses_covariances_and_evaluation_only_referenc
         return workflow.run_evaluation(
             data_file=path,
             imm_python=tmp_path / "backend.py",
-            output_csv=output_path,
+            output_dir=output_path.parent,
             prediction_count=2,
             max_windows=2,
             show_rolling_diagnostics_plot=False,
