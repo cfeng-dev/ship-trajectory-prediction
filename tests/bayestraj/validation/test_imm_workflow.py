@@ -18,7 +18,7 @@ def test_imm_main_delegates_header_settings_and_return_value(tmp_path, monkeypat
     script = Path(__file__).resolve().parents[3] / "scripts/model_evaluation/imm.py"
     module = runpy.run_path(script)
     assert "OUTPUT_CSV" not in module
-    assert module["OUTPUT_DIR"] == script.parents[2] / "results/evaluation"
+    assert module["OUTPUT_DIR"] == script.parents[2] / "results/model_evaluation"
     calls = []
     result = (object(), object())
 

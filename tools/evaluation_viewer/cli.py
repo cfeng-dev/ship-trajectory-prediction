@@ -10,7 +10,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--input-dir",
-        default=project_path("results/evaluation"),
+        default=project_path("results/model_evaluation"),
         help="Folder containing saved evaluation CSVs.",
     )
     default_observations = project_path(

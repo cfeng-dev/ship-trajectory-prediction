@@ -9,7 +9,7 @@ the nominal coverage. Gaussian and Student-t NLPD are shown separately.
 import bayestraj.validation.comparison as comparison
 from bayestraj.paths import project_path
 
-INPUT_DIR = project_path("results/evaluation")  # Read forecast CSVs directly here.
+INPUT_DIR = project_path("results/model_evaluation")  # Read forecast CSVs directly here.
 
 SHOW_POINTS = False  # Mark forecast origins on metric curves.
 SHOW_MEAN_LINES = False  # Show mean metric values as dashed lines.

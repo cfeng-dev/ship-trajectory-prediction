@@ -579,7 +579,7 @@ def run_configured_analysis(
         defaults.update(
             analyze_error=True,
             analyze_uncertainty=True,
-            uncertainty_input_dirs=(project_path("results/evaluation"),),
+            uncertainty_input_dirs=(project_path("results/model_evaluation"),),
             plot_types=growth_plotting.DEFAULT_GROWTH_PLOT_TYPES,
             uncertainty_plot_types=growth_plotting.DEFAULT_GROWTH_PLOT_TYPES,
         )

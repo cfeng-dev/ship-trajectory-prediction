@@ -156,7 +156,7 @@ def test_run_button_uses_header_method_and_exports_its_own_csv(
     )
     assert "VI_CONFIG" not in namespace
     assert calls[0]["vi_config"] is None
-    output = tmp_path / "results/evaluation" / csv_name
+    output = tmp_path / "results/model_evaluation" / csv_name
     associations = tmp_path / "results/associations" / csv_name
     assert set((tmp_path / "results").rglob("*.csv")) == {output, associations}
     trace = pd.read_csv(associations)
@@ -196,7 +196,7 @@ def test_script_output_directory_keeps_automatic_csv_names(
     assert calls[0]["options"].observation_count == count
     assert list(directory.iterdir()) == [directory / filename]
     assert pd.read_csv(directory / filename)["inference_method"].tolist() == [method]
-    assert not (tmp_path / "results/evaluation").exists()
+    assert not (tmp_path / "results/model_evaluation").exists()
 
 
 def test_standard_evaluation_uses_the_public_csv_api(monkeypatch, evaluation_run):
@@ -308,7 +308,7 @@ def test_entrypoint_exposes_output_directory_and_keeps_shared_filenames(
 ):
     evaluation, calls = evaluation_run
     namespace = runpy.run_path(SCRIPT)
-    assert namespace["OUTPUT_DIR"] == tmp_path / "results/evaluation"
+    assert namespace["OUTPUT_DIR"] == tmp_path / "results/model_evaluation"
     assert "EVALUATION_OUTPUT_CSV" not in namespace
     assert "ASSOCIATIONS_OUTPUT_CSV" not in namespace
     monkeypatch.setitem(namespace["main"].__globals__, "OUTPUT_DIR", tmp_path)
@@ -386,8 +386,8 @@ def test_association_export_can_be_disabled_without_disabling_forecast_export(
     namespace["main"]([])
 
     assert calls[0]["association_records"] is None
-    assert list((tmp_path / "results/evaluation").iterdir()) == [
-        tmp_path / "results/evaluation/bayesian_ctrv_smc.csv"
+    assert list((tmp_path / "results/model_evaluation").iterdir()) == [
+        tmp_path / "results/model_evaluation/bayesian_ctrv_smc.csv"
     ]
 
 
@@ -421,8 +421,8 @@ def test_invalid_association_path_keeps_forecast_export(
     namespace["main"]([])
 
     assert calls[0]["association_records"] is None
-    assert list((tmp_path / "results/evaluation").iterdir()) == [
-        tmp_path / "results/evaluation/bayesian_ctrv_smc.csv"
+    assert list((tmp_path / "results/model_evaluation").iterdir()) == [
+        tmp_path / "results/model_evaluation/bayesian_ctrv_smc.csv"
     ]
     assert "ASSOCIATIONS_OUTPUT_CSV" in capsys.readouterr().out
 
@@ -448,12 +448,12 @@ def test_cli_override_exports_selected_method_without_overwriting_other_methods(
     assert namespace["main"].__globals__["EXPERIMENT"].inference_method == "smc"
     outputs = set((tmp_path / "results").rglob("*.csv"))
     assert outputs == {
-        tmp_path / "results/evaluation/bayesian_ctrv_vi_10.csv",
-        tmp_path / "results/evaluation/bayesian_ctrv_smc.csv",
+        tmp_path / "results/model_evaluation/bayesian_ctrv_vi_10.csv",
+        tmp_path / "results/model_evaluation/bayesian_ctrv_smc.csv",
         tmp_path / "results/associations/bayesian_ctrv_vi_10.csv",
         tmp_path / "results/associations/bayesian_ctrv_smc.csv",
     }
-    assert pd.read_csv(tmp_path / "results/evaluation/bayesian_ctrv_vi_10.csv")[
+    assert pd.read_csv(tmp_path / "results/model_evaluation/bayesian_ctrv_vi_10.csv")[
         "inference_method"
     ].tolist() == ["vi"]
 
@@ -468,7 +468,7 @@ def test_cli_override_uses_actual_method_for_csv_and_diagnostics(
     def plot(table, *, inference_selection):
         output = (
             tmp_path
-            / f"results/evaluation/bayesian_ctrv_{method}_{observation_count:02d}.csv"
+            / f"results/model_evaluation/bayesian_ctrv_{method}_{observation_count:02d}.csv"
         )
         assert output.is_file()
         plotted.append(inference_selection)
@@ -487,7 +487,7 @@ def test_cli_override_uses_actual_method_for_csv_and_diagnostics(
     assert predictions["inference_method"].tolist() == [method]
     assert summary is None
     assert plotted == [method]
-    assert not (tmp_path / "results/evaluation/bayesian_ctrv_smc.csv").exists()
+    assert not (tmp_path / "results/model_evaluation/bayesian_ctrv_smc.csv").exists()
 
 
 @pytest.mark.parametrize(
@@ -649,7 +649,7 @@ def test_comparison_exposes_one_input_directory(tmp_path, monkeypatch):
         ROOT / "scripts/model_comparison/compare_bayesian_ctrv_imm.py"
     )
 
-    assert namespace["INPUT_DIR"] == ROOT / "results/evaluation"
+    assert namespace["INPUT_DIR"] == ROOT / "results/model_evaluation"
     assert "IMM_CSV" not in namespace
     for method in ("smc", "vi", "mcmc"):
         assert f"BAYESIAN_{method.upper()}_CSV" not in namespace

@@ -6,7 +6,7 @@ import bayestraj.validation.bayesian_ctrv_evaluation as evaluation
 from bayestraj.paths import project_path
 
 DATA_FILE = project_path("data/processed/BR24_imm_tracked_trajectory.csv")
-OUTPUT_DIR = project_path("results/evaluation")
+OUTPUT_DIR = project_path("results/model_evaluation")
 
 EXPERIMENT = ctrv_config.RollingExperimentConfig(
     observation_count=7,  # Maximum VI/MCMC window size; ignored by SMC.

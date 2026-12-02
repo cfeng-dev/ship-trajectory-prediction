@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
     "relative_path",
     [
         "data/processed/BR24Dataset20131107.csv",
-        "results/evaluation/bayesian_ctrv_smc.csv",
+        "results/model_evaluation/bayesian_ctrv_smc.csv",
         "figures/model_comparison/comparison.png",
         "external/IMM/br24_imm.py",
         "src/stan/models/bayesian_ctrv.stan",
@@ -51,7 +51,7 @@ def test_project_path_accepts_path_objects_and_normalizes_parent_components():
         (
             "scripts/model_comparison/compare_bayesian_ctrv_imm.py",
             "INPUT_DIR",
-            "results/evaluation",
+            "results/model_evaluation",
         ),
         (
             "scripts/model_evaluation/imm.py",

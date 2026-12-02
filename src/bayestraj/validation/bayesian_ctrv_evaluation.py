@@ -21,7 +21,7 @@ import bayestraj.validation.rolling as rolling
 import bayestraj.validation.runtime_plotting as runtime_plotting
 
 EVALUATION_OUTPUT_CSV = (
-    "results/evaluation/bayesian_ctrv_{inference_method}{observation_count_suffix}.csv"
+    "results/model_evaluation/bayesian_ctrv_{inference_method}{observation_count_suffix}.csv"
 )
 ASSOCIATIONS_OUTPUT_CSV = "results/associations/bayesian_ctrv_{inference_method}{observation_count_suffix}.csv"
 
