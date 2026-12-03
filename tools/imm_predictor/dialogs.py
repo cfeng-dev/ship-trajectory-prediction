@@ -6,6 +6,8 @@ import tkinter as tk
 from dataclasses import replace
 from tkinter import messagebox, ttk
 
+from bayesian_predictor.localization import localize_widgets, translate, translate_for
+
 from bayestraj.numeric_validation import validate_positive_finite
 from bayestraj.validation.runtime_plotting import METRIC_CURVES, METRIC_DISPLAY_FIELDS
 
@@ -75,6 +77,7 @@ class PlaybackSettingsDialog:
         self._build()
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.bind("<Escape>", lambda _: self.close())
+        localize_widgets(self.window)
         self.window.update_idletasks()
         width = (
             max(430, self.window.winfo_reqwidth())
@@ -342,7 +345,10 @@ class PlaybackSettingsDialog:
                     prediction_region_style=next(
                         key
                         for key, label in PREDICTION_REGION_STYLE_LABELS.items()
-                        if label == self._variables["prediction_region_style"].get()
+                        if label
+                        == translate(
+                            self._variables["prediction_region_style"].get(), "en"
+                        )
                     ),
                     posterior_representation=self._variables[
                         "posterior_representation"
@@ -382,7 +388,11 @@ class PlaybackSettingsDialog:
             config = replace(self._config, **values)
             applied = self._on_apply(config)
         except (TypeError, ValueError) as error:
-            messagebox.showerror("Check settings", str(error), parent=self.window)
+            messagebox.showerror(
+                translate_for(self.window, "Check settings"),
+                translate_for(self.window, str(error)),
+                parent=self.window,
+            )
             return
         if applied:
             self.close()
@@ -423,6 +433,10 @@ IMM_HELP_SECTIONS = (
                 "Configure analysis setup; locked until the active analysis is cancelled",
             ),
             ("Help", "Open this help window"),
+            (
+                "Language",
+                "Switch between English and German without restarting the analysis",
+            ),
         ),
     ),
     (
@@ -755,6 +769,7 @@ class IMMHelpWindow(tk.Toplevel):
         create_button(actions, "OK", self.close, width=12).pack(anchor="e")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Escape>", lambda _: self.close())
+        localize_widgets(self)
         self.update_idletasks()
         canvas.configure(
             height=min(body.winfo_reqheight(), int(self.winfo_screenheight() * 0.65))

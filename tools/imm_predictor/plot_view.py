@@ -5,6 +5,12 @@ from __future__ import annotations
 import tkinter as tk
 
 import numpy as np
+from bayesian_predictor.localization import (
+    localize_figure,
+    normalize_language,
+    translate,
+    widget_language,
+)
 from bayesian_predictor.view import PredictorFigureCanvas as FigureCanvasTkAgg
 from matplotlib.backends.backend_tkagg import NavigationToolbar2Tk
 from matplotlib.colors import to_rgba
@@ -240,6 +246,7 @@ class IMMPlotView(tk.Frame):
         single_metric_layout=True,
     ) -> None:
         super().__init__(parent, bg=PLOT_BACKGROUND)
+        self.language = widget_language(self)
         self._destroyed = False
         self._failed = False
         self._on_error = on_error
@@ -376,6 +383,7 @@ class IMMPlotView(tk.Frame):
         if self._failed or self._destroyed:
             return
         previous = self._panel_group
+        label = translate(label, "en")
         self._panel_group = next(
             key for key, text in PANEL_GROUP_LABELS.items() if text == label
         )
@@ -468,7 +476,9 @@ class IMMPlotView(tk.Frame):
         self._failed = True
         self._set_playback_state(False)
         self._cancel_timer()
-        self.playback_button.label.set_text("Start")
+        self.playback_button.label.set_text(
+            translate("Start", vars(self).get("language", "en"))
+        )
         for widget in (
             self.playback_button,
             self.slider,
@@ -513,7 +523,9 @@ class IMMPlotView(tk.Frame):
         if self._playing == playing:
             return
         self._playing = playing
-        self.playback_button.label.set_text("Pause" if playing else "Start")
+        self.playback_button.label.set_text(
+            translate("Pause" if playing else "Start", vars(self).get("language", "en"))
+        )
         if self._on_playback_change is not None:
             self._on_playback_change(playing)
 
@@ -670,6 +682,12 @@ class IMMPlotView(tk.Frame):
         self.toolbar.update()
         self._draw()
 
+    def set_language(self, language):
+        """Translate existing artists without advancing or redrawing the tracker."""
+        self.language = normalize_language(language)
+        localize_figure(self.figure, self.language)
+        self.canvas.draw_idle()
+
     def _draw(self) -> None:
         self._draw_route()
         expanded = not self.settings_visible_var.get()
@@ -688,6 +706,7 @@ class IMMPlotView(tk.Frame):
             fontweight="bold",
             color=TEXT_COLOR,
         )
+        localize_figure(self.figure, vars(self).get("language", "en"))
         self.canvas.draw_idle()
 
     def set_metric_y_scale(self, scale) -> None:
@@ -698,6 +717,7 @@ class IMMPlotView(tk.Frame):
         self.metric_y_scale = scale
         if self._panel_group == "metrics":
             self._draw_metrics()
+            localize_figure(self.figure, vars(self).get("language", "en"))
             self.canvas.draw_idle()
 
     def _draw_metrics(self) -> None:

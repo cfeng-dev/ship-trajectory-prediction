@@ -32,6 +32,7 @@ from bayesian_predictor.settings import (
             "Bayessches CTRV: Posterior-Update — N = 4",
         ),
         ("1.40°/s (derived)", "1.40°/s (abgeleitet)"),
+        ("Fixed value: 0\nFixed value: 1", "Fester Wert: 0\nFester Wert: 1"),
     ],
 )
 def test_translation_round_trip_preserves_numbers_and_returns_to_english(
@@ -113,6 +114,16 @@ def test_help_has_german_translations_for_every_description():
     from bayesian_predictor.help import POSTERIOR_HELP_SECTIONS
 
     for title, rows in POSTERIOR_HELP_SECTIONS:
+        assert localization.translate(title, "de") != title
+        for _, description in rows:
+            assert localization.translate(description, "de") != description
+
+
+def test_imm_help_has_german_translations_for_every_description():
+    pytest.importorskip("tkinter")
+    from imm_predictor.dialogs import IMM_HELP_SECTIONS
+
+    for title, rows in IMM_HELP_SECTIONS:
         assert localization.translate(title, "de") != title
         for _, description in rows:
             assert localization.translate(description, "de") != description

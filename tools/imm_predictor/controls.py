@@ -8,6 +8,7 @@ from tkinter import filedialog, ttk
 
 import numpy as np
 from bayesian_predictor.controls import create_form_scrollbar
+from bayesian_predictor.localization import localize_widgets, translate_for
 
 from .player import IMMDisplayState
 from .view import (
@@ -62,6 +63,7 @@ class IMMControls(tk.Frame):
             )
         }
         self._build_scrollable_layout()
+        localize_widgets(self)
 
     def _build_scrollable_layout(self) -> None:
         canvas = tk.Canvas(self, bg=CONTROL_BACKGROUND, highlightthickness=0, width=340)
@@ -269,8 +271,11 @@ class IMMControls(tk.Frame):
         """Ask for a tracking CSV and notify the application only if selected."""
         filename = filedialog.askopenfilename(
             parent=self.winfo_toplevel(),
-            title="Open trajectory CSV",
-            filetypes=(("CSV files", "*.csv"), ("All files", "*.*")),
+            title=translate_for(self, "Open trajectory CSV"),
+            filetypes=(
+                (translate_for(self, "CSV files"), "*.csv"),
+                (translate_for(self, "All files"), "*.*"),
+            ),
         )
         if filename:
             self._on_open_file(Path(filename))
@@ -285,7 +290,9 @@ class IMMControls(tk.Frame):
         self._browse_button.configure(state="disabled" if active else "normal")
         if self._analysis_button is not None:
             self._analysis_button.configure(
-                text="Cancel analysis" if active else "Start analysis",
+                text=translate_for(
+                    self, "Cancel analysis" if active else "Start analysis"
+                ),
                 command=self._on_cancel if active else self._on_start,
             )
             set_button_palette(
@@ -398,6 +405,8 @@ class IMMControls(tk.Frame):
             )
         )
         self._values["cycle"].set(str(stage.cycle_counter))
+        for value in self._values.values():
+            value.set(translate_for(self, value.get()))
 
 
 def _format_position(position, coordinate_display_mode: str) -> str:

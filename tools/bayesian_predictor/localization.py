@@ -1,4 +1,4 @@
-"""Presentation-only English/German translations owned by Bayesian Predictor."""
+"""Presentation-only English/German translations shared by the Predictor GUIs."""
 
 import re
 from string import Formatter
@@ -388,6 +388,112 @@ TRANSLATIONS.update(
 )
 
 
+TRANSLATIONS.update(
+    {
+        "IMM — Ship Trajectory Predictor": "IMM — Schiffstrajektorienvorhersage",
+        "IMM online analysis": "IMM-Online-Analyse",
+        "IMM state estimate": "IMM-Zustandsschätzung",
+        "IMM online update - N = {count}": "IMM-Online-Update - N = {count}",
+        "Analysis setup...": "Analyseeinstellungen...",
+        "Open trajectory CSV": "Trajektorien-CSV öffnen",
+        "Position from CSV": "Position aus CSV",
+        "Measurements / association": "Messungen / Zuordnung",
+        "Status": "Status",
+        "Step / cycle": "Schritt / Zyklus",
+        "Position measurement std. [m]": "Standardabweichung der Positionsmessung [m]",
+        "Position measurement std.": "Standardabweichung der Positionsmessung",
+        "Trajectory-sampling seed": "Seed für Trajektoriensamples",
+        "Posterior representation": "Posterior-Darstellung",
+        "Gaussian approximation (Moment matching)": "Gauß-Näherung (Momentenanpassung)",
+        "Gaussian approximation": "Gauß-Näherung",
+        "Gaussian mixture": "Gauß-Mischung",
+        "Forecast uncertainty": "Vorhersageunsicherheit",
+        "Forecast mode probabilities": "Modellwahrscheinlichkeiten der Prognose",
+        "Forecast position covariance": "Positionskovarianz der Prognose",
+        "Horizon [s]": "Horizont [s]",
+        "Probability": "Wahrscheinlichkeit",
+        "Covariance [m²]": "Kovarianz [m²]",
+        "Forecast disabled (0 steps)": "Prognose deaktiviert (0 Schritte)",
+        "Available after\nN = 1": "Verfügbar ab\nN = 1",
+        "Fused state posterior\nunavailable": "Posterior des fusionierten Zustands\nnicht verfügbar",
+        "Fixed value: {value}": "Fester Wert: {value}",
+        "Fused-state fallback\nFixed value: {value}": "Rückfall auf fusionierten Zustand\nFester Wert: {value}",
+        "Reference preview is unavailable.\nFirst IMM update: N = 1.": "Referenzvorschau nicht verfügbar.\nErstes IMM-Update: N = 1.",
+        "Trajectory and IMM evolution\n\nSelect a BR24 or time,x,y CSV and configure the analysis on the left.\nThen click 'Start analysis'.": "Trajektorie und IMM-Verlauf\n\nEine BR24- oder time,x,y-CSV auswählen und links die Analyse konfigurieren.\nAnschließend auf 'Analyse starten' klicken.",
+        "Start a new analysis to continue.": "Zum Fortfahren eine neue Analyse starten.",
+        "Window width [s]": "Fensterbreite [s]",
+        "Move one radar cycle backward or forward; pause playback": "Einen Radarzyklus zurück oder vorwärts wechseln; Wiedergabe pausieren",
+        "Select time,x,y positions in meters, raw BR24 radar cycles, or associated Cartesian fixes with cov_xx, cov_xy, cov_yy": "time,x,y-Positionen in Metern, rohe BR24-Radarzyklen oder zugeordnete kartesische Messungen mit cov_xx, cov_xy und cov_yy auswählen",
+        "Exit IMM Predictor": "IMM Predictor beenden",
+        "Configure analysis setup; locked until the active analysis is cancelled": "Analyse konfigurieren; gesperrt, bis die aktive Analyse abgebrochen wird",
+        "Open this help window": "Dieses Hilfefenster öffnen",
+        "Load the selected CSV and show the N = 0 reference preview": "Die ausgewählte CSV laden und die Referenzvorschau für N = 0 anzeigen",
+        "Stop the active analysis, clear displayed values, and unlock settings": "Die aktive Analyse beenden, angezeigte Werte leeren und Einstellungen freigeben",
+        "Center the plot on the current IMM position while retaining manual zoom": "Den Plot auf die aktuelle IMM-Position zentrieren und den manuellen Zoom beibehalten",
+        "N counts input steps from the selected start: local positions, raw radar cycles or supplied associated fixes. Each step refreshes the forecast": "N zählt Eingabeschritte ab dem gewählten Start: lokale Positionen, rohe Radarzyklen oder bereitgestellte zugeordnete Messungen. Jeder Schritt aktualisiert die Prognose",
+        "Display group": "Anzeigegruppe",
+        "With Show settings enabled, switch between Motion state (three current-state marginals) and Forecast uncertainty (future model probabilities and position uncertainty, not inferred noise parameters). Hide settings to show both groups side by side; showing settings again restores the selected group": "Bei eingeblendeten Einstellungen zwischen Bewegungszustand (drei marginale Zustandsverteilungen) und Vorhersageunsicherheit (zukünftige Modellwahrscheinlichkeiten und Positionsunsicherheit, keine geschätzten Rauschparameter) wechseln. Bei ausgeblendeten Einstellungen erscheinen beide Gruppen nebeneinander; erneutes Einblenden stellt die gewählte Gruppe wieder her",
+        "Weighted CV/CTRV/CA posterior mixture, using the same local Gaussian state conversions as MATLAB output fusion but keeping the model components separate. Available from N = 1; each cycle and its model probabilities are cached": "Gewichtete CV/CTRV/CA-Posterior-Mischung mit denselben lokalen Gauß-Zustandsumrechnungen wie bei der MATLAB-Ausgabefusion, jedoch mit getrennten Modellkomponenten. Ab N = 1 verfügbar; jeder Zyklus und seine Modellwahrscheinlichkeiten werden gespeichert",
+        "The shared legend appears only in the Speed posterior plot. Each blue curve sums continuous model densities with their current probabilities; it can have several peaks. Discrete probability components are omitted, so the displayed curve can integrate to less than one. This remains an IMM filter approximation, not an exact nonlinear posterior. Headings use one local angle branch; Gaussian tails are not truncated, so negative speeds or angles outside the usual range can appear": "Die gemeinsame Legende erscheint nur beim Geschwindigkeits-Posterior. Jede blaue Kurve summiert kontinuierliche Modelldichten mit ihren aktuellen Wahrscheinlichkeiten und kann mehrere Maxima haben. Diskrete Wahrscheinlichkeitsanteile werden ausgeblendet, daher kann das Integral kleiner als eins sein. Die Darstellung bleibt eine IMM-Filternäherung und kein exakter nichtlinearer Posterior. Kurswinkel verwenden einen lokalen Winkelzweig; Gauß-Verteilungsschwänze werden nicht abgeschnitten, sodass negative Geschwindigkeiten oder Winkel außerhalb des üblichen Bereichs auftreten können",
+        "Fixed values": "Feste Werte",
+        "Zero-variance model components are not given artificial noise. CV assumes exactly zero turn rate. Point-mass labels and markers are hidden. If no continuous density exists, the plot lists the fixed values. All components remain included in the calculations": "Modellkomponenten mit Varianz null erhalten kein künstliches Rauschen. CV nimmt eine Drehrate von exakt null an. Beschriftungen und Marker für Punktmassen sind ausgeblendet. Liegt keine kontinuierliche Dichte vor, nennt der Plot die festen Werte. Alle Komponenten bleiben in den Berechnungen enthalten",
+        "Fallback for older local IMM backends exposing only a fused mean and covariance; it is labelled separately and cannot retain multiple model peaks": "Rückfall für ältere lokale IMM-Backends, die nur fusionierten Mittelwert und Kovarianz liefern; separat gekennzeichnet und ohne Erhalt mehrerer Modellmaxima",
+        "Sidebar speed, heading and turn rate come from the fused IMM state, matching MATLAB output fusion. These values can differ from the medians of the mixture shown in the motion plots. No estimated-position field or inferred noise parameters are shown": "Geschwindigkeit, Kurswinkel und Drehrate in der Seitenleiste stammen entsprechend der MATLAB-Ausgabefusion aus dem fusionierten IMM-Zustand. Sie können von den Medianen der dargestellten Mischung abweichen. Geschätzte Positionen und geschätzte Rauschparameter werden nicht als eigene Felder angezeigt",
+        "Preview only; reference-state, IMM-state-estimate and evaluation values are not displayed": "Nur Vorschau; Referenzzustand, IMM-Zustandsschätzung und Evaluationswerte werden nicht angezeigt",
+        "Playback stops and settings unlock after an error. Start a new analysis; a possibly partially updated filter is never retried": "Nach einem Fehler stoppt die Wiedergabe und die Einstellungen werden freigegeben. Eine neue Analyse starten; ein möglicherweise nur teilweise aktualisierter Filter wird nicht erneut verwendet",
+        "First input step, counting from 0; initializes from its position, associated fix or the first detection of a raw radar cycle": "Erster Eingabeschritt, ab 0 gezählt; Initialisierung anhand seiner Position, zugeordneten Messung oder der ersten Detektion eines rohen Radarzyklus",
+        "Measurement standard deviation per x/y axis for time,x,y input only. Default 0 treats positions as exact; a numerical variance of 1e-12 m^2 keeps matrix operations stable. This is a supplied uncertainty, not an inferred parameter. BR24 input always retains its supplied covariances": "Messstandardabweichung je x/y-Achse nur für time,x,y-Eingaben. Der Standardwert 0 behandelt Positionen als exakt; eine numerische Varianz von 1e-12 m^2 stabilisiert Matrixoperationen. Dies ist eine vorgegebene Unsicherheit, kein geschätzter Parameter. BR24-Eingaben behalten ihre bereitgestellten Kovarianzen",
+        "Extra Gaussian noise per position axis in meters; 0 keeps input positions unchanged. Nominal measurement uncertainties and reference values stay unchanged": "Zusätzliches Gauß-Rauschen je Positionsachse in Metern; 0 erhält die Eingabepositionen. Nominelle Messunsicherheiten und Referenzwerte bleiben unverändert",
+        "Seed for reproducible additional position noise": "Seed für reproduzierbares zusätzliches Positionsrauschen",
+        "Number of future input timestamps to predict; 0 disables forecasts and forecast metrics": "Anzahl vorherzusagender zukünftiger Eingabezeitpunkte; 0 deaktiviert Prognosen und Prognosemetriken",
+        "Number of sampled IMM paths; 0 disables sampling": "Anzahl gezogener IMM-Trajektorien; 0 deaktiviert das Sampling",
+        "Seed for reproducible paths at each radar cycle; does not alter the analytic forecast": "Seed für reproduzierbare Trajektorien je Radarzyklus; verändert die analytische Prognose nicht",
+        "State displays": "Zustandsanzeigen",
+        "Supplied ground-truth position and motion, when available. For time,x,y input without ground_truth_x/y, the unperturbed recorded positions form the reference; they are not independent ground truth. Time is elapsed since the selected input origin": "Bereitgestellte Ground-Truth-Position und Bewegung, sofern verfügbar. Bei time,x,y-Eingaben ohne ground_truth_x/y dienen die unverrauschten aufgezeichneten Positionen als Referenz; sie sind keine unabhängige Ground Truth. Die Zeit läuft ab dem gewählten Eingabestart",
+        "Optional ground_truth_velocity [m/s], ground_truth_yaw [rad] and ground_truth_turn_rate [rad/s] take priority independently, including zero. Position CSVs also accept speed/velocity, theta/yaw and omega/turn_rate. Missing motion quantities are derived and marked (derived); invalid supplied values are reported": "Optionale ground_truth_velocity [m/s], ground_truth_yaw [rad] und ground_truth_turn_rate [rad/s] haben jeweils unabhängig Vorrang, einschließlich null. Positions-CSVs akzeptieren auch speed/velocity, theta/yaw und omega/turn_rate. Fehlende Bewegungsgrößen werden abgeleitet und mit (abgeleitet) markiert; ungültige Werte werden gemeldet",
+        "Derived direction": "Abgeleitete Richtung",
+        "Without yaw, Heading is the movement course from consecutive positions, not vessel orientation. It is unavailable at rest. Speed/course need two positions; course-change rate needs three": "Ohne yaw bezeichnet der Kurswinkel die Bewegungsrichtung aus aufeinanderfolgenden Positionen, nicht die Schiffsausrichtung. Im Stillstand ist er nicht verfügbar. Geschwindigkeit und Kurs benötigen zwei Positionen; die Kursänderungsrate benötigt drei",
+        "Use supplied rates, otherwise wrapped yaw differences, or course differences if yaw is absent, over the actual preceding time interval. Shown in degrees/s with (derived); unavailable values show a dash": "Bereitgestellte Raten verwenden; sonst zyklisch korrigierte yaw-Differenzen oder bei fehlendem yaw Kursdifferenzen über das tatsächliche vorhergehende Zeitintervall. Anzeige in Grad/s mit (abgeleitet); fehlende Werte erscheinen als Strich",
+        "The current CV/CTRV/CA states are converted to common CTRV coordinates and combined with their model probabilities, as in MATLAB. Sidebar values use this cached fused state, without sampling. Heading is displayed in [-180, 180) degrees": "Die aktuellen CV/CTRV/CA-Zustände werden wie in MATLAB in gemeinsame CTRV-Koordinaten umgerechnet und anhand ihrer Modellwahrscheinlichkeiten fusioniert. Die Seitenleiste nutzt diesen gespeicherten Zustand ohne Sampling. Der Kurswinkel wird in [-180, 180) Grad angezeigt",
+        "Ground truth is used only for display and evaluation, never for radar association, filtering or forecasts": "Ground Truth dient ausschließlich der Darstellung und Evaluation, niemals der Radarzuordnung, Filterung oder Prognose",
+        "A dash means no value is available, including absent reference labels or disabled forecast metrics": "Ein Strich kennzeichnet fehlende Werte, etwa nicht vorhandene Referenzangaben oder deaktivierte Prognosemetriken",
+        "Mean 2D position error of the fused IMM mean across the current forecast steps in meters; lower is better": "Mittlerer 2D-Positionsfehler des fusionierten IMM-Mittelwerts über die aktuellen Prognoseschritte in Metern; kleiner ist besser",
+        "Position error of the fused IMM mean at the final forecast step in meters; lower is better": "Positionsfehler des fusionierten IMM-Mittelwerts am letzten Prognoseschritt in Metern; kleiner ist besser",
+        "Root mean squared 2D position error of the fused IMM mean across the current forecast steps in meters; lower is better": "Wurzel des mittleren quadrierten 2D-Positionsfehlers des fusionierten IMM-Mittelwerts über die aktuellen Prognoseschritte in Metern; kleiner ist besser",
+        "Position from CSV for time,x,y input. Initial measurement for the first BR24 fix; Measurement from CSV for later supplied associations; Associated for raw-radar selections; Prediction only when no detection is accepted": "Position aus CSV bei time,x,y-Eingaben. Erste Messung für die erste BR24-Messung; Messung aus CSV für spätere bereitgestellte Zuordnungen; Zugeordnet für ausgewählte Roh-Radardetektionen; Nur Prädiktion ohne akzeptierte Detektion",
+        "Original radar-cycle counter or sorted position-row number; can differ from N when the start index is not 0. Plain position CSVs have no radar detection IDs or NIS": "Ursprünglicher Radarzykluszähler oder sortierte Positionszeilennummer; kann bei Startindex ungleich 0 von N abweichen. Reine Positions-CSVs haben keine Radar-Detektions-IDs oder NIS",
+        "Cartesian measurement covariance entries in square meters, not forecast covariance": "Einträge der kartesischen Messkovarianz in Quadratmetern, keine Prognosekovarianz",
+        "Plot display and uncertainty": "Plot-Darstellung und Unsicherheit",
+        "Choose one metric above the trajectory. Click the diagram to select the nearest evaluated forecast origin. Follow metric time is off by default.": "Eine Metrik oberhalb der Trajektorie auswählen. Ein Klick im Diagramm wählt den nächsten ausgewerteten Prognoseursprung. Das Folgen der Metrikzeit ist standardmäßig deaktiviert.",
+        "Apply commits the local display changes; Cancel discards unapplied edits. The non-modal editor keeps playback accessible": "Übernehmen speichert die lokalen Darstellungsänderungen; Abbrechen verwirft nicht übernommene Änderungen. Die Wiedergabe bleibt bei geöffnetem Editor zugänglich",
+        "Display layers": "Darstellungsebenen",
+        "Toggle the legend, reference trajectory, observations through N, current position, sampled paths, forecast median and mean. The blue history shows the filtered IMM positions": "Legende, Referenztrajektorie, Beobachtungen bis N, aktuelle Position, gezogene Trajektorien sowie Prognosemedian und -mittelwert ein- oder ausblenden. Der blaue Verlauf zeigt gefilterte IMM-Positionen",
+        "Dashed red coordinate-wise median of each future CV/CTRV/CA position mixture, independent of the displayed path count; off by default. For a fused Gaussian-only backend, median equals mean": "Rot gestrichelter koordinatenweiser Median jeder zukünftigen CV/CTRV/CA-Positionsmischung, unabhängig von der dargestellten Trajektorienanzahl; standardmäßig ausgeblendet. Bei einem rein gaußschen fusionierten Backend sind Median und Mittelwert identisch",
+        "Solid red fused IMM mean from the original backend; on by default. Mean and median can be shown together without restarting analysis": "Rot durchgezogener fusionierter IMM-Mittelwert aus dem ursprünglichen Backend; standardmäßig eingeblendet. Mittelwert und Median lassen sich ohne Analyseneustart gemeinsam anzeigen",
+        "Each forecast step has the same distinct color as in the Bayesian Predictor and an h=step label. Stronger shading marks 50%, lighter shading marks 90% / 99%, with solid / dashed / dotted contour outlines. Toggle each level separately or hide the regions.": "Jeder Prognoseschritt hat dieselbe eigene Farbe wie im Bayesian Predictor und die Beschriftung h=Schritt. Eine kräftigere Füllung kennzeichnet 50%, eine hellere 90% / 99%; Konturränder sind durchgezogen / gestrichelt / gepunktet. Jedes Niveau lässt sich separat schalten oder alle Regionen ausblenden.",
+        "Density regions": "Dichteregionen",
+        "Approximate Gaussian IMM position distributions. Horizon views pool future steps and are not simultaneous trajectory probability bands": "Angenäherte gaußsche IMM-Positionsverteilungen. Horizontansichten fassen zukünftige Schritte zusammen und sind keine simultanen Wahrscheinlichkeitsbänder für Trajektorien",
+        "Visible Y-axis range in meters for all views. The X-axis range adapts to the plot shape with equal spatial scale; subsequent manual zoom is retained.": "Sichtbarer Y-Achsenbereich in Metern für alle Ansichten. Der X-Achsenbereich passt sich bei gleichem räumlichem Maßstab der Plotform an; anschließender manueller Zoom bleibt erhalten.",
+        "Mode probabilities": "Modellwahrscheinlichkeiten",
+        "Forecast probabilities of the CV, CTRV and CA motion models": "Prognostizierte Wahrscheinlichkeiten der Bewegungsmodelle CV, CTRV und CA",
+        "Forecast position covariance components Pxx, Pxy and Pyy in square meters for each future position; Pxy can be negative. The trajectory plot shows the corresponding 50% and 90% ellipses": "Komponenten Pxx, Pxy und Pyy der prognostizierten Positionskovarianz in Quadratmetern für jede zukünftige Position; Pxy kann negativ sein. Der Trajektorienplot zeigt die zugehörigen 50%- und 90%-Ellipsen",
+        "Sampled IMM trajectories": "Gezogene IMM-Trajektorien",
+        "Monte Carlo extension with uncertain posterior origins, model switches and process noise. Sample moments need not match the analytic IMM forecast exactly": "Monte-Carlo-Erweiterung mit unsicheren Posterior-Ausgangspositionen, Modellwechseln und Prozessrauschen. Sample-Momente müssen nicht exakt mit der analytischen IMM-Prognose übereinstimmen",
+        "Forecast summaries / metrics": "Prognosezusammenfassungen / Metriken",
+        "ADE, FDE and RMSE always evaluate the cached fused IMM mean, matching scripts/model_evaluation/imm.py. Energy Score, Gaussian NLPD and coverage use the Gaussian mean and covariance. Student-t NLPD uses ν = 5 with the same mean and covariance. No score changes when forecast lines are hidden or the displayed path count changes": "ADE, FDE und RMSE bewerten stets den gespeicherten fusionierten IMM-Mittelwert, entsprechend scripts/model_evaluation/imm.py. Energy Score, Gauß-NLPD und Abdeckung verwenden Gauß-Mittelwert und -Kovarianz. Student-t-NLPD nutzt ν = 5 mit denselben Momenten. Das Ausblenden von Prognoselinien oder Ändern der sichtbaren Trajektorienanzahl verändert keine Metrik",
+        "Metrics view": "Metrikansicht",
+        "Select Metrics below the plots for one score above the trajectory. Choose the score in Plot display. The curve uses a solid line without point markers; View → Metric Y axis selects linear (default) or symlog, including zero and negative scores.": "Unterhalb der Plots Metriken wählen, um eine Metrik oberhalb der Trajektorie anzuzeigen. Die Metrik wird in der Plot-Darstellung ausgewählt. Die Kurve ist durchgezogen und ohne Punktmarker; Ansicht → Metrik-Y-Achse wählt linear (Standard) oder symlog, einschließlich null und negativer Werte.",
+        "On by default: a moving 60-second window follows the selected N. Adjust Window width in Plot display or disable following to show the full recording. Only computed forecasts are shown; the display never advances the tracker": "Standardmäßig folgt ein gleitendes 60-Sekunden-Fenster dem gewählten N. Die Fensterbreite in der Plot-Darstellung ändern oder das Folgen deaktivieren, um die gesamte Aufzeichnung anzuzeigen. Es erscheinen nur berechnete Prognosen; die Darstellung führt den Tracker nicht weiter",
+        "Unsupported prediction uncertainty style.": "Nicht unterstützte Darstellung der Prognoseunsicherheit.",
+        "Unsupported posterior representation.": "Nicht unterstützte Posterior-Darstellung.",
+        "{field} must be a non-negative integer.": "{field} muss eine nicht negative ganze Zahl sein.",
+        "{field} must be a positive integer.": "{field} muss eine positive ganze Zahl sein.",
+        "{field} must be finite and non-negative.": "{field} muss endlich und nicht negativ sein.",
+        "{field} must be a positive finite number.": "{field} muss eine positive endliche Zahl sein.",
+    }
+)
+
+
 def normalize_language(language):
     """Accept the two explicitly supported presentation languages."""
     if language not in {"en", "de"}:
@@ -412,12 +518,16 @@ def translate(text, language="en"):
     if source in TRANSLATIONS:
         return TRANSLATIONS[source] if language == "de" else source
     for english_pattern, german_pattern, english, german in _TEMPLATES:
+        if "\n" in text and "\n" not in english:
+            continue  # Keep one numeric template from consuming several labels.
         match = english_pattern.fullmatch(text) or german_pattern.fullmatch(text)
         if match is not None:
             fields = match.groupdict()
             if "field" in fields:
                 fields["field"] = translate(fields["field"], language)
             return (german if language == "de" else english).format_map(fields)
+    if "\n" in text:
+        return "\n".join(translate(line, language) for line in text.split("\n"))
     if text.endswith(":"):
         return translate(text[:-1], language) + ":"
     for suffix in (" (derived)", " (abgeleitet)"):

@@ -1760,13 +1760,17 @@ def test_imm_pure_cv_turn_rate_shows_a_fixed_value_without_invented_density():
 
 
 @pytest.mark.parametrize("coordinate_mode", ["m", "km"])
-def test_imm_sidebar_uses_fused_state_and_keeps_reference_values(coordinate_mode):
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_imm_sidebar_uses_fused_state_and_keeps_reference_values(
+    coordinate_mode, language
+):
     from dataclasses import replace
 
     from imm_predictor.controls import IMMControls
     from imm_predictor.player import IMMForecastMetrics, _state_estimate
 
     panel = IMMControls.__new__(IMMControls)
+    panel._trajectory_language = language
     panel._values = {
         name: _Value("old")
         for name in (
@@ -1816,7 +1820,9 @@ def test_imm_sidebar_uses_fused_state_and_keeps_reference_values(coordinate_mode
     assert panel._values["speed"].get() == "4.00 m/s"
     assert panel._values["heading"].get() == "30.00 °"
     assert panel._values["turn_rate"].get() == "2.00 °/s"
-    assert panel._values["reference_turn_rate"].get() == "0.50 °/s (derived)"
+    assert panel._values["reference_turn_rate"].get() == (
+        "0.50 °/s (abgeleitet)" if language == "de" else "0.50 °/s (derived)"
+    )
     assert panel._values["reference_position"].get() == (
         "x = 1000.00 m\ny = -2000.00 m"
         if coordinate_mode == "m"
@@ -1825,7 +1831,9 @@ def test_imm_sidebar_uses_fused_state_and_keeps_reference_values(coordinate_mode
     state.state_estimate = None
     state.stage = replace(stage, associated_input=True, nis=None)
     panel.show_display_state(state, coordinate_display_mode=coordinate_mode)
-    assert panel._values["association_status"].get() == "Measurement from CSV"
+    assert panel._values["association_status"].get() == (
+        "Messung aus CSV übernommen" if language == "de" else "Measurement from CSV"
+    )
     assert panel._values["nis"].get() == "-"
     assert all(
         panel._values[name].get() == "-" for name in ("speed", "heading", "turn_rate")
@@ -2975,6 +2983,146 @@ def _assert_imm_menu_state(app, *, locked, active=True):
     assert app._settings_menu.entries[app._analysis_setup_menu_index]["state"] == (
         "disabled" if active else "normal"
     )
+
+
+def test_imm_language_switch_translates_menus_without_replacing_the_session(
+    imm_interaction_app, monkeypatch
+):
+    from imm_predictor import gui
+
+    app = imm_interaction_app
+    app.language, app.language_var = "en", _Value("en")
+    app.plot_view._draw_motion_posteriors()
+    menu, store, config, plot = app._menu_bar, app.store, app.config, app.plot_view
+    monkeypatch.setattr(gui, "localize_widgets", lambda *_args: None)
+    for language, labels, density in (
+        ("de", ["Datei", "Ansicht", "Einstellungen", "Sprache", "Hilfe"], "Dichte"),
+        ("en", ["File", "View", "Settings", "Language", "Help"], "Density"),
+    ):
+        app.set_language(language)
+        assert [entry["label"] for entry in menu.entries] == labels
+        assert plot.motion_axes[0].get_ylabel() == density
+        assert app.language_var.get() == language
+        assert app.root._trajectory_language == language
+        assert app._menu_bar is menu and app.plot_view is plot
+        assert app.store is store and app.config is config
+        _assert_imm_menu_state(app, locked=False)
+
+
+def test_imm_plot_language_switch_keeps_data_zoom_playback_and_navigation():
+    view = _headless_imm_panels(_imm_motion_stage())
+    try:
+        view._draw()
+        view.route_axis.set_xlim(8, 18)
+        view.route_axis.set_ylim(18, 28)
+        view.canvas.draw()
+        limits = view.route_axis.get_xlim(), view.route_axis.get_ylim()
+        state, store = view.current_state, view.store
+        curve = view.motion_axes[0].lines[0].get_xydata().copy()
+        view._set_playback_state(True)
+        view.set_language("de")
+        assert view.motion_axes[0].get_title() == "Posterior der Geschwindigkeit"
+        assert view.motion_axes[0].get_ylabel() == "Dichte"
+        assert view.figure._suptitle.get_text() == "IMM-Online-Update - N = 2"
+        assert view.is_playing
+        np.testing.assert_array_equal(view.motion_axes[0].lines[0].get_xydata(), curve)
+        assert (view.route_axis.get_xlim(), view.route_axis.get_ylim()) == limits
+        view.group_selector.set_active(1)
+        assert view._panel_group == "forecast"
+        assert view.mode_axis.get_title() == "Modellwahrscheinlichkeiten der Prognose"
+        view.group_selector.set_active(0)
+        assert view.motion_axes[0].get_ylabel() == "Dichte"
+        view._set_playback_state(False)
+        assert view.playback_button.label.get_text() == "Start"
+        view.set_language("en")
+        assert view.motion_axes[0].get_ylabel() == "Density"
+        assert view.current_state is state and view.store is store
+    finally:
+        view.disable_navigation()
+        view.figure.clear()
+
+
+def test_imm_plot_settings_accept_translated_style_without_changing_configuration():
+    from imm_predictor.dialogs import PlaybackSettingsDialog
+    from imm_predictor.player import PLOT_DISPLAY_OPTIONS, IMMPlayerConfig
+
+    config = IMMPlayerConfig()
+    dialog = PlaybackSettingsDialog.__new__(PlaybackSettingsDialog)
+    dialog._closed = False
+    dialog._plot_only = True
+    dialog._config = config
+    dialog._variables = {
+        name: _Value(getattr(config, name)) for name in PLOT_DISPLAY_OPTIONS
+    } | {
+        "prediction_region_style": _Value("Kovarianzellipsen"),
+        "posterior_representation": _Value(config.posterior_representation),
+        "follow_ship_view_span_meters": _Value(
+            str(config.follow_ship_view_span_meters)
+        ),
+        "metric_window_width": _Value(str(config.metric_window_width)),
+        "playback_interval_seconds": _Value(str(config.playback_interval_ms / 1000)),
+    }
+    applied = []
+    dialog._on_apply = lambda updated: applied.append(updated) or True
+    dialog.close = lambda: setattr(dialog, "_closed", True)
+    dialog.apply()
+    assert applied == [config]
+    assert dialog._closed
+
+
+@pytest.mark.parametrize("locked_by", ["playback", "resize", "preparation"])
+def test_imm_language_changes_wait_for_unlocked_menus(imm_interaction_app, locked_by):
+    app = imm_interaction_app
+    app.language, app.language_var = "en", _Value("de")
+    if locked_by == "playback":
+        app.plot_view._set_playback_state(True)
+    elif locked_by == "resize":
+        app._resizing = True
+    else:
+        app.plot_view = None
+    app.set_language("de")
+    assert app.language == app.language_var.get() == "en"
+    assert [entry["label"] for entry in app._menu_bar.entries] == [
+        "File",
+        "View",
+        "Settings",
+        "Language",
+        "Help",
+    ]
+
+
+def test_imm_german_dialogs_keep_drafts_and_localize_new_controls(root):
+    from bayesian_predictor.localization import localize_widgets
+    from imm_predictor.controls import IMMControls
+    from imm_predictor.dialogs import IMMHelpWindow, PlaybackSettingsDialog
+    from imm_predictor.player import IMMPlayerConfig
+
+    root._trajectory_language = "de"
+    config = IMMPlayerConfig()
+    controls = IMMControls(
+        root, on_open_file=lambda _: None, on_cancel=lambda: None, on_start=lambda: None
+    )
+    dialog = PlaybackSettingsDialog(root, config, lambda _: True, plot_only=True)
+    help_window = IMMHelpWindow(root)
+    try:
+        assert dialog.window.title() == "Plot-Darstellung"
+        assert dialog._variables["prediction_region_style"].get() == "Kovarianzellipsen"
+        assert controls._analysis_button.cget("text") == "Analyse starten"
+        controls.set_analysis_active(True)
+        assert controls._analysis_button.cget("text") == "Analyse abbrechen"
+        dialog._variables["metric_window_width"].set("31.5")
+        root._trajectory_language = "en"
+        localize_widgets(root, "en")
+        assert (
+            dialog._variables["prediction_region_style"].get() == "Covariance ellipses"
+        )
+        assert dialog._variables["metric_window_width"].get() == "31.5"
+        assert dialog._variables["posterior_representation"].get() == "gaussian"
+        assert help_window.title() == "Help"
+    finally:
+        help_window.close()
+        dialog.close()
+        controls.destroy()
 
 
 def test_imm_posterior_representation_is_only_available_in_plot_display(

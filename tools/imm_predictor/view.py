@@ -6,6 +6,7 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
+from bayesian_predictor.localization import translate
 from bayesian_predictor.view import _remove_windows_resize_frame
 
 WINDOW_TITLE = "IMM — Ship Trajectory Predictor"
@@ -76,58 +77,90 @@ def configure_input_styles(root) -> None:
 
 
 def create_menu_bar(app) -> None:
-    """Create the File, View, Settings, and Help menus for the predictor."""
+    """Create menus once and translate their captions without replacing them."""
+    language = getattr(app, "language", "en")
+    if getattr(app, "_menu_bar", None) is not None:
+        for menu, index, source in app._menu_label_entries:
+            menu.entryconfigure(index, label=translate(source, language))
+        return
+    label_entries = []
+
+    def add(parent_menu, kind, source, **options):
+        getattr(parent_menu, f"add_{kind}")(
+            label=translate(source, language), **options
+        )
+        label_entries.append((parent_menu, parent_menu.index("end"), source))
+
     menu_bar = tk.Menu(app.root)
 
     file_menu = tk.Menu(menu_bar, tearoff=False)
-    file_menu.add_command(label="Open CSV…", command=app.open_csv)
+    add(file_menu, "command", "Open CSV…", command=app.open_csv)
     app._open_csv_menu_index = file_menu.index("end")
     file_menu.add_separator()
-    file_menu.add_command(label="Exit", command=app.close)
-    menu_bar.add_cascade(label="File", menu=file_menu)
+    add(file_menu, "command", "Exit", command=app.close)
+    add(menu_bar, "cascade", "File", menu=file_menu)
 
     view_menu = tk.Menu(menu_bar, tearoff=False)
-    view_menu.add_checkbutton(
-        label="Show settings",
+    add(
+        view_menu,
+        "checkbutton",
+        "Show settings",
         variable=app.settings_visible_var,
         command=app.toggle_settings,
     )
     coordinate_menu = tk.Menu(view_menu, tearoff=False)
     for label, mode in (("Local [m]", "m"), ("Local [km]", "km")):
-        coordinate_menu.add_radiobutton(
-            label=label,
+        add(
+            coordinate_menu,
+            "radiobutton",
+            label,
             value=mode,
             variable=app.coordinate_display_mode_var,
             command=lambda mode=mode: app.set_coordinate_display_mode(mode),
         )
-    view_menu.add_cascade(label="Coordinate display", menu=coordinate_menu)
+    add(view_menu, "cascade", "Coordinate display", menu=coordinate_menu)
     metric_scale_menu = tk.Menu(view_menu, tearoff=False)
     for scale in ("linear", "symlog"):
-        metric_scale_menu.add_radiobutton(
-            label=scale,
+        add(
+            metric_scale_menu,
+            "radiobutton",
+            scale,
             value=scale,
             variable=app.metric_y_scale_var,
             command=lambda mode=scale: app.set_metric_y_scale(mode),
         )
-    view_menu.add_cascade(label="Metric Y axis", menu=metric_scale_menu)
-    view_menu.add_command(label="Plot display…", command=app.show_plot_settings)
-    menu_bar.add_cascade(label="View", menu=view_menu)
+    add(view_menu, "cascade", "Metric Y axis", menu=metric_scale_menu)
+    add(view_menu, "command", "Plot display…", command=app.show_plot_settings)
+    add(menu_bar, "cascade", "View", menu=view_menu)
     app._view_menu_index = menu_bar.index("end")
 
     settings_menu = tk.Menu(menu_bar, tearoff=False)
-    settings_menu.add_command(label="Analysis setup...", command=app.show_settings)
+    add(settings_menu, "command", "Analysis setup...", command=app.show_settings)
     app._analysis_setup_menu_index = settings_menu.index("end")
-    menu_bar.add_cascade(label="Settings", menu=settings_menu)
+    add(menu_bar, "cascade", "Settings", menu=settings_menu)
     app._settings_menu_index = menu_bar.index("end")
     app._settings_menu = settings_menu
 
+    language_menu = tk.Menu(menu_bar, tearoff=False)
+    for label, value in (("English", "en"), ("Deutsch", "de")):
+        add(
+            language_menu,
+            "radiobutton",
+            label,
+            value=value,
+            variable=getattr(app, "language_var", None),
+            command=lambda selected=value: app.set_language(selected),
+        )
+    add(menu_bar, "cascade", "Language", menu=language_menu)
+
     help_menu = tk.Menu(menu_bar, tearoff=False)
-    help_menu.add_command(label="Show Help", command=app.show_help)
-    menu_bar.add_cascade(label="Help", menu=help_menu)
+    add(help_menu, "command", "Show Help", command=app.show_help)
+    add(menu_bar, "cascade", "Help", menu=help_menu)
 
     app.root.configure(menu=menu_bar)
     app._menu_bar = menu_bar
     app._file_menu = file_menu
+    app._menu_label_entries = label_entries
 
 
 def set_analysis_menu_enabled(app, enabled: bool, *, lock_header=False) -> None:

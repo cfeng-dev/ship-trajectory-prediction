@@ -9,6 +9,12 @@ from dataclasses import replace
 from pathlib import Path
 from tkinter import messagebox
 
+from bayesian_predictor.localization import (
+    localize_widgets,
+    normalize_language,
+    translate,
+)
+
 from bayestraj.validation.runtime_plotting import validate_metric_y_scale
 
 from . import view
@@ -34,6 +40,9 @@ class IMMPredictorApp:
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
+        self.language = "en"
+        self.language_var = tk.StringVar(root, value=self.language)
+        root._trajectory_language = self.language
         self.config = IMMPlayerConfig()
         self.store: IMMPlaybackStore | None = None
         self.plot_view: IMMPlotView | None = None
@@ -81,6 +90,28 @@ class IMMPredictorApp:
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Configure>", self._on_window_resize, add="+")
         self._prepare_analysis(self.config)
+
+    def _translate(self, text):
+        return translate(text, vars(self).get("language", "en"))
+
+    def set_language(self, language):
+        """Translate presentation while retaining the session, viewport and drafts."""
+        language = normalize_language(language)
+        if self._closing:
+            return
+        if self._analysis_active and (
+            self.plot_view is None or self._resizing or self.plot_view.is_playing
+        ):
+            self.language_var.set(self.language)
+            return
+        self.language = language
+        self.language_var.set(language)
+        self.root._trajectory_language = language
+        view.create_menu_bar(self)
+        self._update_menu_state()
+        localize_widgets(self.root, language)
+        if self.plot_view is not None:
+            self.plot_view.set_language(language)
 
     def _update_menu_state(self, _playing=None) -> None:
         """Keep native header menus locked until playback or resizing stops."""
@@ -179,7 +210,7 @@ class IMMPredictorApp:
         self.controls.set_data_file(config.data_file)
         self.controls.clear_display_state()
         self.controls.set_analysis_active(False)
-        self.placeholder.configure(text=INITIAL_PLACEHOLDER_TEXT)
+        self.placeholder.configure(text=self._translate(INITIAL_PLACEHOLDER_TEXT))
         self.placeholder.pack(fill="both", expand=True)
 
     def _load_session(
@@ -242,7 +273,7 @@ class IMMPredictorApp:
                 self._analysis_active = True
                 self._update_menu_state()
                 self.controls.set_analysis_active(True)
-                self.placeholder.configure(text="Preparing analysis …")
+                self.placeholder.configure(text=self._translate("Preparing analysis …"))
                 self.root.update_idletasks()
                 if not self._load_session(self.config):
                     self._prepare_analysis(self.config)
@@ -441,8 +472,10 @@ class IMMPredictorApp:
             self.controls.set_analysis_active(False)
             self._update_menu_state()
             messagebox.showerror(
-                "Analysis failed",
-                self._error + "\nStart a new analysis to continue.",
+                self._translate("Analysis failed"),
+                self._translate(self._error)
+                + "\n"
+                + self._translate("Start a new analysis to continue."),
                 parent=self.root,
             )
         except Exception:
