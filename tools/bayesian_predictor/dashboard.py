@@ -1950,9 +1950,9 @@ class PosteriorDashboardNavigator:
                 axis.plot(
                     path[:, 0],
                     path[:, 1],
-                    color="#DC2626",
-                    alpha=0.14,
-                    linewidth=0.9,
+                    color="#334155",
+                    alpha=0.5,
+                    linewidth=1.1,
                     zorder=2,
                     label=(
                         "Possible future trajectories "

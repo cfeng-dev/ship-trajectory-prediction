@@ -2014,7 +2014,7 @@ def test_sample_connection_toggle_only_changes_the_drawn_origin(mode):
             return [
                 line
                 for line in navigator.trajectory_axis.lines
-                if line.get_color() == "#DC2626" and line.get_alpha() == 0.14
+                if line.get_color() == "#334155" and line.get_alpha() == 0.5
             ]
 
         for line, expected in zip(
@@ -2992,8 +2992,8 @@ def test_dashboard_draws_filled_density_regions_without_funnel_patches(coordinat
         ]
         assert not np.allclose(colors[0], colors[1])
         assert {text.get_text() for text in navigator.trajectory_axis.texts} >= {
-            "h=1 (+10 s)",
-            "h=2 (+20 s)",
+            "h=1",
+            "h=2",
         }
         assert not any(
             (patch.get_gid() or "").startswith("posterior-predictive-region-")

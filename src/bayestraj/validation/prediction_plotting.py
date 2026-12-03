@@ -1151,7 +1151,7 @@ def _label_prediction_horizons(axis, centers, horizon_seconds, *, step_colors=No
         label = f"+{horizon_seconds[time_index]:g} s"
         options = {}
         if step_colors is not None:
-            label = f"h={time_index + 1} ({label})"
+            label = f"h={time_index + 1}"
             options = {
                 "bbox": dict(
                     boxstyle="round,pad=0.15", fc="white", ec=color, alpha=0.9

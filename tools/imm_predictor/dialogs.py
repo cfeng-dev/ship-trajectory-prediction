@@ -633,7 +633,7 @@ IMM_HELP_SECTIONS = (
             ),
             (
                 "Prediction uncertainty",
-                "Each forecast step has the same distinct color as in the Bayesian Predictor and an h=step (+seconds) label. Stronger shading marks 50%, lighter shading marks 90% / 99%, with solid / dashed / dotted contour outlines. Toggle each level separately or hide the regions.",
+                "Each forecast step has the same distinct color as in the Bayesian Predictor and an h=step label. Stronger shading marks 50%, lighter shading marks 90% / 99%, with solid / dashed / dotted contour outlines. Toggle each level separately or hide the regions.",
             ),
             (
                 "Density regions",

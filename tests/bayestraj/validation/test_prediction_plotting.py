@@ -54,11 +54,8 @@ def test_colored_density_regions_identify_each_step_without_changing_geometry(
             assert regions[0][3] > regions[1][3] > regions[2][3]
             colors.append(tuple(regions[0][:3]))
             label = next(
-                text
-                for text in axes[1].texts
-                if text.get_text().startswith(f"h={step + 1} ")
+                text for text in axes[1].texts if text.get_text() == f"h={step + 1}"
             )
-            assert label.get_text() == f"h={step + 1} (+{times[step + 1]:g} s)"
             np.testing.assert_allclose(to_rgb(label.get_color()), regions[0][:3])
         assert len(set(colors)) == prediction_count
         assert len(handles) == 3

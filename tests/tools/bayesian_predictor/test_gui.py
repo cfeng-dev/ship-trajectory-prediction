@@ -959,9 +959,8 @@ def test_imm_regions_share_bayesian_step_colors_and_preserve_geometry(
             label = next(
                 text
                 for text in view.route_axis.texts
-                if text.get_text().startswith(f"h={step + 1} ")
+                if text.get_text() == f"h={step + 1}"
             )
-            assert label.get_text() == f"h={step + 1} (+{offsets[step]:g} s)"
             np.testing.assert_allclose(label.xy, means[step] * scale)
             np.testing.assert_allclose(to_rgb(label.get_color()), step_color)
         assert view.current_state.stage.forecast is forecast
