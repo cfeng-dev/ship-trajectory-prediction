@@ -10,7 +10,7 @@ OUTPUT_DIR = project_path("results/model_evaluation")
 # Match scripts/model_evaluation/bayesian_ctrv.py for a direct comparison.
 PREDICTION_COUNT = 3
 MAX_WINDOWS = None
-SHOW_ROLLING_DIAGNOSTICS_PLOT = True
+SHOW_PLOTS = False  # Show evaluation plots after exporting the CSV.
 
 
 def main(argv=None):
@@ -21,7 +21,7 @@ def main(argv=None):
         output_dir=OUTPUT_DIR,
         prediction_count=PREDICTION_COUNT,
         max_windows=MAX_WINDOWS,
-        show_rolling_diagnostics_plot=SHOW_ROLLING_DIAGNOSTICS_PLOT,
+        show_rolling_diagnostics_plot=SHOW_PLOTS,
         description=__doc__,
         argv=argv,
     )

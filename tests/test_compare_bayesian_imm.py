@@ -418,7 +418,9 @@ def test_directory_comparison_derives_model_fields_and_defaults_to_mean(
     models = comparison.read_model_comparison_directory(tmp_path)
 
     assert list(models) == MODEL_DISPLAY_ORDER
-    assert all(comparison._point_estimate_name(table) == "mean" for table in models.values())
+    assert all(
+        comparison._point_estimate_name(table) == "mean" for table in models.values()
+    )
 
 
 @pytest.mark.parametrize("problem", ["missing", "file", "empty", "one_forecast"])
@@ -1678,7 +1680,7 @@ def test_bayesian_evaluator_exports_predictions_before_diagnostic_plots(
     output = tmp_path / "results/bayesian_ctrv_smc_evaluation.csv"
     monkeypatch.setattr(evaluation, "EVALUATION_OUTPUT_CSV", output)
     monkeypatch.setitem(settings, "OUTPUT_DIR", output.parent)
-    monkeypatch.setitem(settings, "SHOW_ROLLING_DIAGNOSTICS_PLOT", show_diagnostics)
+    monkeypatch.setitem(settings, "SHOW_PLOTS", show_diagnostics)
     monkeypatch.setattr(
         evaluation.workflow,
         "run_bayesian_ctrv_evaluation",

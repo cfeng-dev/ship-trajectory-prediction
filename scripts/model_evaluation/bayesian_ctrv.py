@@ -29,7 +29,7 @@ PRIORS = bayesian_model.BayesianCTRVPriors(
     sigma_turn_rate_process_prior_tail_probability=0.05,
 )
 MAX_WINDOWS = None
-SHOW_ROLLING_DIAGNOSTICS_PLOT = True
+SHOW_PLOTS = False  # Show evaluation plots after exporting the CSV.
 
 
 def main(argv=None):
@@ -40,7 +40,7 @@ def main(argv=None):
         experiment=EXPERIMENT,
         priors=PRIORS,
         max_windows=MAX_WINDOWS,
-        show_rolling_diagnostics_plot=SHOW_ROLLING_DIAGNOSTICS_PLOT,
+        show_rolling_diagnostics_plot=SHOW_PLOTS,
         description=__doc__,
         argv=argv,
     )

@@ -43,7 +43,7 @@ def test_imm_main_delegates_header_settings_and_return_value(tmp_path, monkeypat
             output_dir=tmp_path,
             prediction_count=module["PREDICTION_COUNT"],
             max_windows=module["MAX_WINDOWS"],
-            show_rolling_diagnostics_plot=module["SHOW_ROLLING_DIAGNOSTICS_PLOT"],
+            show_rolling_diagnostics_plot=module["SHOW_PLOTS"],
             description=module["__doc__"],
             argv=arguments,
         )
@@ -55,7 +55,7 @@ def test_imm_main_delegates_header_settings_and_return_value(tmp_path, monkeypat
     ("arguments", "expected_observations"),
     [([], 2), (["--observations", "5"], 5)],
 )
-def test_imm_header_uses_internal_defaults_and_keeps_diagnostics(
+def test_imm_header_uses_internal_defaults_and_skips_plots(
     tmp_path, monkeypatch, arguments, expected_observations
 ):
     script = Path(__file__).resolve().parents[3] / "scripts/model_evaluation/imm.py"
@@ -104,11 +104,11 @@ def test_imm_header_uses_internal_defaults_and_keeps_diagnostics(
         "PLOT_SEED",
         "SHOW_ROLLING_PLOT",
     }.intersection(module)
-    assert module["SHOW_ROLLING_DIAGNOSTICS_PLOT"] is True
+    assert module["SHOW_PLOTS"] is False
     assert calls[0]["options"].stride == 1
     assert calls[0]["options"].observation_count == expected_observations
     assert set(calls[0]) == {"data_file", "imm_python", "options"}
-    assert len(plots) == 1 and plots[0] is table
+    assert plots == []
     pd.testing.assert_frame_equal(
         pd.read_csv(output),
         table.drop(columns=["time", "forecast_origin_time"]),

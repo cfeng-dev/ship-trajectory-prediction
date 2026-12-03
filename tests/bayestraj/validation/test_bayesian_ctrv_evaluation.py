@@ -26,7 +26,7 @@ def test_entrypoint_keeps_scoring_defaults_without_trajectory_plot_settings(
         "SAMPLE_TRAJECTORIES_PER_FORECAST",
         "SHOW_TIME_LABELS",
     }.intersection(namespace)
-    assert namespace["SHOW_ROLLING_DIAGNOSTICS_PLOT"] is True
+    assert namespace["SHOW_PLOTS"] is False
     assert calls[0]["credible_interval"] == 0.9
     assert calls[0]["options"].stride == 1
     assert calls[0]["options"].student_t_scores
@@ -478,6 +478,7 @@ def test_cli_override_uses_actual_method_for_csv_and_diagnostics(
     )
     namespace = runpy.run_path(SCRIPT)
 
+    monkeypatch.setitem(namespace["main"].__globals__, "SHOW_PLOTS", True)
     predictions, summary = namespace["main"](
         ["--inference-method", method, "--observations", str(observation_count)]
     )
@@ -498,6 +499,7 @@ def test_missing_or_invalid_csv_output_warns_and_keeps_evaluation_and_plots(
 ):
     evaluation, calls = evaluation_run
     namespace = runpy.run_path(SCRIPT)
+    monkeypatch.setitem(namespace["main"].__globals__, "SHOW_PLOTS", True)
     monkeypatch.setattr(evaluation, "EVALUATION_OUTPUT_CSV", output)
     monkeypatch.chdir(tmp_path)
     plotted = []
@@ -543,6 +545,7 @@ def test_csv_write_failure_preserves_previous_results_and_still_plots(
 ):
     evaluation, calls = evaluation_run
     namespace = runpy.run_path(SCRIPT)
+    monkeypatch.setitem(namespace["main"].__globals__, "SHOW_PLOTS", True)
     destination = tmp_path / "metrics.csv"
     original = b"previous,results\n1,2\n"
     destination.write_bytes(original)
@@ -616,7 +619,7 @@ def test_script_settings_and_source_output_control_evaluation(
         "EXPERIMENT": experiment,
         "PRIORS": priors,
         "MAX_WINDOWS": 2,
-        "SHOW_ROLLING_DIAGNOSTICS_PLOT": False,
+        "SHOW_PLOTS": False,
     }.items():
         monkeypatch.setitem(settings, name, value)
     monkeypatch.setattr(evaluation, "EVALUATION_OUTPUT_CSV", output)

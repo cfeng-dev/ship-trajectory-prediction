@@ -223,7 +223,7 @@ def test_imm_evaluation_exports_predictor_medians_without_trajectory_plots(
     )
     monkeypatch.setitem(namespace, "DATA_FILE", source)
     monkeypatch.setitem(namespace, "OUTPUT_DIR", output.parent)
-    monkeypatch.setitem(namespace, "SHOW_ROLLING_DIAGNOSTICS_PLOT", False)
+    monkeypatch.setitem(namespace, "SHOW_PLOTS", False)
     shown = []
     monkeypatch.setattr(plt, "show", lambda: shown.append(plt.gcf()))
     arguments = ["--observations", "1", "--predictions", "2", "--stride", "2"]
@@ -297,7 +297,7 @@ def test_imm_run_button_exports_the_same_early_forecast_origins_as_bayesian(
         pytest.skip("Optional local IMM implementation or BR24 data is unavailable")
     output = tmp_path / "imm.csv"
     monkeypatch.setitem(settings, "OUTPUT_DIR", output.parent)
-    monkeypatch.setitem(settings, "SHOW_ROLLING_DIAGNOSTICS_PLOT", False)
+    monkeypatch.setitem(settings, "SHOW_PLOTS", False)
     monkeypatch.setitem(settings, "MAX_WINDOWS", 2)
     try:
         cycles = (
@@ -390,7 +390,7 @@ def test_imm_evaluation_entrypoint_adds_metric_plots_without_changing_export(
 
     monkeypatch.setattr(namespace["evaluation"], "run_imm_evaluation", evaluate)
     monkeypatch.setitem(namespace, "OUTPUT_DIR", output_csv.parent)
-    monkeypatch.setitem(namespace, "SHOW_ROLLING_DIAGNOSTICS_PLOT", diagnostics_enabled)
+    monkeypatch.setitem(namespace, "SHOW_PLOTS", diagnostics_enabled)
     shown = []
     monkeypatch.setattr(plt, "show", lambda: shown.append(plt.gcf()))
     try:
