@@ -333,7 +333,7 @@ POSTERIOR_HELP_SECTIONS = (
             ),
             (
                 "Per-step density regions",
-                "Separate filled density regions for each future timestamp, preserving step-specific uncertainty",
+                "A distinct color and h=step (+seconds) label identify each future timestamp. Within each color, stronger shading marks 50% and lighter shading marks 90% / 99%; contour outlines separate overlapping regions.",
             ),
             (
                 "Covariance ellipses",

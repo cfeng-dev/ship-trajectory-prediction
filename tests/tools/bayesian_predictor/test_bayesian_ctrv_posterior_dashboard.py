@@ -2936,7 +2936,8 @@ def test_dashboard_factory_defaults_to_per_step_density_regions():
         navigator.disconnect()
 
 
-def test_dashboard_draws_filled_density_regions_without_funnel_patches():
+@pytest.mark.parametrize("coordinate_mode", ["m", "km"])
+def test_dashboard_draws_filled_density_regions_without_funnel_patches(coordinate_mode):
     """Use the two-dimensional particle density rather than a projected funnel."""
     dashboard = _load_dashboard_module()
     angles = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)
@@ -2968,6 +2969,7 @@ def test_dashboard_draws_filled_density_regions_without_funnel_patches():
         prediction_count=2,
         show_sample_trajectories=False,
         prediction_region_style="density_regions",
+        coordinate_display_mode=coordinate_mode,
     )
     try:
         navigator.slider.set_val(2)
@@ -2981,6 +2983,18 @@ def test_dashboard_draws_filled_density_regions_without_funnel_patches():
             )
         ]
         assert len(density_regions) == 4
+        regions_by_gid = {region.get_gid(): region for region in density_regions}
+        colors = [
+            regions_by_gid[
+                f"posterior-predictive-density-region-0.5-t{index}"
+            ].get_facecolor()[0, :3]
+            for index in range(2)
+        ]
+        assert not np.allclose(colors[0], colors[1])
+        assert {text.get_text() for text in navigator.trajectory_axis.texts} >= {
+            "h=1 (+10 s)",
+            "h=2 (+20 s)",
+        }
         assert not any(
             (patch.get_gid() or "").startswith("posterior-predictive-region-")
             for patch in navigator.trajectory_axis.patches

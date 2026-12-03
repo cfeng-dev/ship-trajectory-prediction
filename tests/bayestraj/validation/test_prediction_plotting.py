@@ -3,8 +3,67 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib.colors import to_rgb
 
 import bayestraj.validation.prediction_plotting as prediction_plotting
+
+
+@pytest.mark.parametrize("prediction_count", [1, 3, 9])
+def test_colored_density_regions_identify_each_step_without_changing_geometry(
+    prediction_count,
+):
+    positions = np.random.default_rng(42).normal(size=(60, prediction_count, 2))
+    positions += np.arange(prediction_count)[None, :, None] * [2, 1]
+    draws = (positions[:, :, 0], positions[:, :, 1])
+    times = np.concatenate(([0.0], np.cumsum(np.arange(1, prediction_count + 1) * 1.3)))
+    figure, axes = plt.subplots(1, 2)
+    try:
+        prediction_plotting._draw_prediction_density_regions(
+            axes[0], draws, times, region_probabilities=(0.5, 0.9, 0.99)
+        )
+        handles = prediction_plotting._draw_prediction_density_regions(
+            axes[1],
+            draws,
+            times,
+            region_probabilities=(0.5, 0.9, 0.99),
+            color_by_time=True,
+        )
+        colors = []
+        for step in range(prediction_count):
+            regions = []
+            for level in (0.5, 0.9, 0.99):
+                gid = f"posterior-predictive-density-region-{level:g}-t{step}"
+                original = next(
+                    item for item in axes[0].collections if item.get_gid() == gid
+                )
+                region = next(
+                    item for item in axes[1].collections if item.get_gid() == gid
+                )
+                np.testing.assert_array_equal(original.levels, region.levels)
+                np.testing.assert_array_equal(
+                    original.get_paths()[0].vertices, region.get_paths()[0].vertices
+                )
+                regions.append(region.get_facecolor()[0])
+                assert any(
+                    item.get_gid()
+                    == f"posterior-predictive-density-outline-{level:g}-t{step}"
+                    for item in axes[1].collections
+                )
+            np.testing.assert_allclose(regions[0][:3], regions[1][:3])
+            np.testing.assert_allclose(regions[0][:3], regions[2][:3])
+            assert regions[0][3] > regions[1][3] > regions[2][3]
+            colors.append(tuple(regions[0][:3]))
+            label = next(
+                text
+                for text in axes[1].texts
+                if text.get_text().startswith(f"h={step + 1} ")
+            )
+            assert label.get_text() == f"h={step + 1} (+{times[step + 1]:g} s)"
+            np.testing.assert_allclose(to_rgb(label.get_color()), regions[0][:3])
+        assert len(set(colors)) == prediction_count
+        assert len(handles) == 3
+    finally:
+        plt.close(figure)
 
 
 @pytest.mark.parametrize(

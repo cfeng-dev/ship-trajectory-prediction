@@ -57,6 +57,14 @@ EMPHASIZED_PREDICTION_ORIGIN_EDGE_COLOR = "black"
 
 # Posterior appearance
 POSTERIOR_COLOR = "tab:red"
+PREDICTION_STEP_COLORS = (
+    "#7C3AED",  # Purple
+    "#059669",  # Green
+    "#2563EB",  # Blue
+    "#D97706",  # Amber
+    "#DB2777",  # Pink
+    "#0891B2",  # Cyan
+)
 POSTERIOR_SAMPLE_ALPHA = 0.12
 POSTERIOR_SAMPLE_LINE_WIDTH = 0.8
 POSTERIOR_MEDIAN_ALPHA = 1.0
@@ -853,8 +861,9 @@ def _draw_prediction_density_regions(
     annotate_time=True,
     group_index=None,
     region_probabilities=PREDICTION_REGION_LEVELS,
+    color_by_time=False,
 ):
-    """Draw filled highest-density posterior regions for every future time point."""
+    """Draw per-step KDE regions, optionally identifying time by color and label."""
     x_samples, y_samples = _posterior_draw_arrays(posterior_draws)
     horizon_seconds = _prediction_horizon_seconds(
         forecast_time_seconds,
@@ -891,6 +900,14 @@ def _draw_prediction_density_regions(
         return []
 
     centers = []
+    step_colors = None
+    if color_by_time:
+        prediction_count = x_samples.shape[1]
+        step_colors = (
+            PREDICTION_STEP_COLORS[:prediction_count]
+            if prediction_count <= len(PREDICTION_STEP_COLORS)
+            else plt.get_cmap("turbo")(np.linspace(0.05, 0.95, prediction_count))
+        )
     for time_index in range(x_samples.shape[1]):
         x_grid, y_grid, density = _prediction_density_grid(
             x_samples[:, time_index],
@@ -906,6 +923,8 @@ def _draw_prediction_density_regions(
             if probability not in selected_probabilities:
                 continue
             color, alpha, _ = region_styles[probability]
+            if step_colors is not None:
+                color = step_colors[time_index]
             density_region = axis.contourf(
                 x_grid,
                 y_grid,
@@ -919,6 +938,24 @@ def _draw_prediction_density_regions(
                 "posterior-predictive-density-region-"
                 f"{probability:g}{group_suffix}-t{time_index}"
             )
+            if step_colors is not None:
+                outline = axis.contour(
+                    x_grid,
+                    y_grid,
+                    density,
+                    levels=(thresholds[probability],),
+                    colors=(color,),
+                    linestyles={0.5: "solid", 0.9: "dashed", 0.99: "dotted"}[
+                        probability
+                    ],
+                    linewidths=0.9,
+                    alpha=0.85,
+                    zorder=3,
+                )
+                outline.set_gid(
+                    "posterior-predictive-density-outline-"
+                    f"{probability:g}{group_suffix}-t{time_index}"
+                )
         centers.append(
             (
                 float(np.mean(x_samples[:, time_index])),
@@ -927,10 +964,12 @@ def _draw_prediction_density_regions(
         )
 
     if annotate_time:
-        _label_prediction_horizons(axis, centers, horizon_seconds)
+        _label_prediction_horizons(
+            axis, centers, horizon_seconds, step_colors=step_colors
+        )
     return [
         Patch(
-            facecolor=region_styles[probability][0],
+            facecolor="0.4" if color_by_time else region_styles[probability][0],
             edgecolor="none",
             alpha=region_styles[probability][1],
             label=region_styles[probability][2],
@@ -1099,17 +1138,34 @@ def _label_forecast_path(axis, forecast_path, horizon_seconds):
     _label_prediction_horizons(axis, centers, time_values)
 
 
-def _label_prediction_horizons(axis, centers, horizon_seconds):
-    """Label a small non-repeating selection of future prediction positions."""
-    for time_index in _selected_time_label_indices(len(horizon_seconds)):
+def _label_prediction_horizons(axis, centers, horizon_seconds, *, step_colors=None):
+    """Label selected horizons, or every step when colors encode forecast time."""
+    indices = (
+        _selected_time_label_indices(len(horizon_seconds))
+        if step_colors is None
+        else range(len(horizon_seconds))
+    )
+    for time_index in indices:
+        color = "0.25" if step_colors is None else step_colors[time_index]
+        label = f"+{horizon_seconds[time_index]:g} s"
+        options = {}
+        if step_colors is not None:
+            label = f"h={time_index + 1} ({label})"
+            options = {
+                "bbox": dict(
+                    boxstyle="round,pad=0.15", fc="white", ec=color, alpha=0.9
+                ),
+                "arrowprops": dict(arrowstyle="-", color=color, lw=0.7),
+            }
         axis.annotate(
-            f"+{horizon_seconds[time_index]:g} s",
+            label,
             centers[time_index],
             xytext=(6, 8),
             textcoords="offset points",
             fontsize=8,
-            color="0.25",
+            color=color,
             zorder=6,
+            **options,
         )
 
 

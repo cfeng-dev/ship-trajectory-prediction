@@ -1914,8 +1914,9 @@ class PosteriorDashboardNavigator:
                             axis,
                             display_posterior_draws,
                             np.concatenate(([0.0], forecast.time_offsets_seconds)),
-                            annotate_time=False,
+                            annotate_time=True,
                             region_probabilities=region_probabilities,
+                            color_by_time=True,
                         )
                     )
                 else:
