@@ -107,7 +107,7 @@ class IMMControls(tk.Frame):
         ).grid(row=3, column=0, sticky="ew", pady=(0, 8))
         self._add_value_section(
             body,
-            "IMM state estimate",
+            "Posterior means",
             (
                 ("Speed", "speed"),
                 ("Heading", "heading"),

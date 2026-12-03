@@ -417,11 +417,11 @@ def test_settings_panel_displays_reference_csv_state(root):
     assert panel.analysis_metric_values["joint_coverage_90"].get() == "87.5% (7/8)"
     assert panel.analysis_metric_values["fit_runtime"].get() == "0.125 s"
     assert panel.posterior_median_values["current_speed"].get() == "2.00 m/s"
-    assert panel.posterior_median_values["current_heading"].get() == "3.00°"
+    assert panel.posterior_median_values["current_heading"].get() == "3.00 °"
     assert panel.posterior_median_values["current_turn_rate"].get() == "—"
     assert panel.posterior_median_values["position_observation_noise"].get() == "4.00 m"
     assert panel.posterior_median_values["speed_process_noise"].get() == "5.00 m/s"
-    assert panel.posterior_median_values["turn_rate_process_noise"].get() == "6.00°/s"
+    assert panel.posterior_median_values["turn_rate_process_noise"].get() == "6.00 °/s"
     assert panel.radar_association_values["status"].get() == "Associated"
     assert panel.radar_association_values["cycle"].get() == "42"
     assert panel.radar_association_values["detection_id"].get() == "7"
@@ -1860,7 +1860,7 @@ def test_imm_sidebar_labels_three_motion_values_as_imm_state_estimate(root):
     assert "Posterior medians" not in sections
     labels = [
         widget.cget("text")
-        for widget in sections["IMM state estimate"].winfo_children()
+        for widget in sections["Posterior means"].winfo_children()
         if isinstance(widget, tk.Label) and not widget.cget("textvariable")
     ]
     assert labels == ["Speed:", "Heading:", "Turn rate:"]

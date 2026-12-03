@@ -479,8 +479,8 @@ IMM_HELP_SECTIONS = (
                 "Fallback for older local IMM backends exposing only a fused mean and covariance; it is labelled separately and cannot retain multiple model peaks",
             ),
             (
-                "IMM state estimate",
-                "Sidebar speed, heading and turn rate come from the fused IMM state, matching MATLAB output fusion. These values can differ from the medians of the mixture shown in the motion plots. No estimated-position field or inferred noise parameters are shown",
+                "Posterior means",
+                "Posterior means of the approximate fused IMM state, matching MATLAB output fusion. Heading is normalized to [-180, 180) degrees. These values can differ from medians of the model mixture. No inferred noise parameters are shown.",
             ),
             (
                 "N = 0",
@@ -546,7 +546,7 @@ IMM_HELP_SECTIONS = (
                 "Use supplied rates, otherwise wrapped yaw differences, or course differences if yaw is absent, over the actual preceding time interval. Shown in degrees/s with (derived); unavailable values show a dash",
             ),
             (
-                "IMM state estimate",
+                "Posterior means",
                 "The current CV/CTRV/CA states are converted to common CTRV coordinates and combined with their model probabilities, as in MATLAB. Sidebar values use this cached fused state, without sampling. Heading is displayed in [-180, 180) degrees",
             ),
             (

@@ -27,6 +27,28 @@ import bayestraj.models.bayesian_ctrv as bayesian_model
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
+def test_sidebar_medians_summarize_motion_and_noise_without_changing_samples():
+    dashboard = _load_dashboard_module()
+    samples = {name: np.array([1.0, 1.0, 10.0]) for name in dashboard.PARAMETER_NAMES}
+    samples["current_heading"] = np.array([10.0, 20.0, 90.0])
+    samples["current_turn_rate"] = np.array([-1.0, 0.0, 10.0])
+    update = dashboard.PosteriorDashboardUpdate(2, samples)
+    result = dashboard.posterior_medians_at({2: update}, 2)
+    assert result == {
+        "current_speed": 1.0,
+        "current_heading": 20.0,
+        "current_turn_rate": 0.0,
+        "position_observation_noise": 1.0,
+        "speed_process_noise": 1.0,
+        "turn_rate_process_noise": 1.0,
+    }
+    assert dashboard.posterior_medians_at({}, 0) is None
+    early = dashboard.PosteriorDashboardUpdate(1, samples)
+    assert set(dashboard.posterior_medians_at({1: early}, 1).values()) == {None}
+    for name, values in update.samples_by_parameter.items():
+        np.testing.assert_array_equal(values, samples[name])
+
+
 @pytest.mark.parametrize("figure_size", [(11, 8), (10, 6), (9.5, 5.5)])
 @pytest.mark.parametrize("dpi", [100, 150])
 def test_dashboard_labels_clear_adjacent_panels_and_controls(figure_size, dpi):

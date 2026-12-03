@@ -49,6 +49,8 @@ TRANSLATIONS = {
     "MCMC – Markov chain Monte Carlo": "MCMC – Markov-Chain-Monte-Carlo",
     "Reference state": "Referenzzustand",
     "Posterior medians": "Posterior-Mediane",
+    "Posterior means": "Posterior-Mittelwerte",
+    "Posterior means of the approximate fused IMM state, matching MATLAB output fusion. Heading is normalized to [-180, 180) degrees. These values can differ from medians of the model mixture. No inferred noise parameters are shown.": "Posterior-Mittelwerte des approximierten fusionierten IMM-Zustands entsprechend der MATLAB-Ausgabefusion. Der Kurswinkel wird auf [-180, 180) Grad normiert. Die Werte können von den Medianen der Modellmischung abweichen. Geschätzte Rauschparameter werden nicht angezeigt.",
     "Position": "Position",
     "Speed": "Geschwindigkeit",
     "Heading": "Kurswinkel",
