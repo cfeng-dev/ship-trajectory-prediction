@@ -65,6 +65,7 @@ PREDICTION_STEP_COLORS = (
     "#DB2777",  # Pink
     "#0891B2",  # Cyan
 )
+PREDICTION_REGION_LINE_STYLES = {0.5: "solid", 0.9: "dashed", 0.99: "dotted"}
 POSTERIOR_SAMPLE_ALPHA = 0.12
 POSTERIOR_SAMPLE_LINE_WIDTH = 0.8
 POSTERIOR_MEDIAN_ALPHA = 1.0
@@ -902,12 +903,7 @@ def _draw_prediction_density_regions(
     centers = []
     step_colors = None
     if color_by_time:
-        prediction_count = x_samples.shape[1]
-        step_colors = (
-            PREDICTION_STEP_COLORS[:prediction_count]
-            if prediction_count <= len(PREDICTION_STEP_COLORS)
-            else plt.get_cmap("turbo")(np.linspace(0.05, 0.95, prediction_count))
-        )
+        step_colors = _prediction_step_colors(x_samples.shape[1])
     for time_index in range(x_samples.shape[1]):
         x_grid, y_grid, density = _prediction_density_grid(
             x_samples[:, time_index],
@@ -945,9 +941,7 @@ def _draw_prediction_density_regions(
                     density,
                     levels=(thresholds[probability],),
                     colors=(color,),
-                    linestyles={0.5: "solid", 0.9: "dashed", 0.99: "dotted"}[
-                        probability
-                    ],
+                    linestyles=PREDICTION_REGION_LINE_STYLES[probability],
                     linewidths=0.9,
                     alpha=0.85,
                     zorder=3,
@@ -1136,6 +1130,13 @@ def _label_forecast_path(axis, forecast_path, horizon_seconds):
         )
     centers = np.column_stack((x_values[1:], y_values[1:]))
     _label_prediction_horizons(axis, centers, time_values)
+
+
+def _prediction_step_colors(prediction_count):
+    """Return the same forecast-step palette for Bayesian and IMM displays."""
+    if prediction_count <= len(PREDICTION_STEP_COLORS):
+        return PREDICTION_STEP_COLORS[:prediction_count]
+    return plt.get_cmap("turbo")(np.linspace(0.05, 0.95, prediction_count))
 
 
 def _label_prediction_horizons(axis, centers, horizon_seconds, *, step_colors=None):

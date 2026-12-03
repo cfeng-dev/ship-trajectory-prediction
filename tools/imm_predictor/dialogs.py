@@ -633,7 +633,7 @@ IMM_HELP_SECTIONS = (
             ),
             (
                 "Prediction uncertainty",
-                "Show covariance ellipses at each forecast position or hide the region; toggle 50%, 90% and 99% separately",
+                "Each forecast step has the same distinct color as in the Bayesian Predictor and an h=step (+seconds) label. Stronger shading marks 50%, lighter shading marks 90% / 99%, with solid / dashed / dotted contour outlines. Toggle each level separately or hide the regions.",
             ),
             (
                 "Density regions",

@@ -887,6 +887,84 @@ def test_imm_route_shows_selected_ellipses_and_can_hide_regions():
             "Covariance ellipse" in text.get_text()
             for text in view.route_axis.get_legend().get_texts()
         )
+        assert not any(
+            text.get_text().startswith("h=") for text in view.route_axis.texts
+        )
+    finally:
+        view.disable_navigation()
+        view.figure.clear()
+
+
+@pytest.mark.parametrize("coordinate_mode", ["m", "km"])
+@pytest.mark.parametrize("prediction_count", [3, 9])
+def test_imm_regions_share_bayesian_step_colors_and_preserve_geometry(
+    coordinate_mode, prediction_count
+):
+    from dataclasses import replace
+
+    from matplotlib.colors import to_rgb
+    from scipy.stats import chi2
+
+    from bayestraj.validation import prediction_plotting
+
+    means = np.column_stack(
+        (np.arange(prediction_count) + 12.0, np.arange(prediction_count) + 23.0)
+    )
+    offsets = np.cumsum(np.arange(1, prediction_count + 1) * 1.3)
+    forecast = SimpleNamespace(
+        position_means=means,
+        position_covariances=np.tile(np.diag([4.0, 1.0]), (prediction_count, 1, 1)),
+        time_seconds=1.0 + offsets,
+    )
+    stage = replace(_imm_motion_stage(), forecast=forecast)
+    view = _headless_imm_panels(stage)
+    view._coordinate_display_mode = coordinate_mode
+    view.store.config = replace(view.store.config, show_prediction_region_99=True)
+    scale = 0.001 if coordinate_mode == "km" else 1.0
+    try:
+        view._draw_route()
+        regions = {patch.get_gid(): patch for patch in view.route_axis.patches}
+        assert len(regions) == 3 * prediction_count
+        # Read colors from the actual Bayesian renderer to pin GUI parity.
+        positions = np.random.default_rng(42).normal(size=(30, prediction_count, 2))
+        comparison_axis = view.figure.add_axes((0.1, 0.1, 0.2, 0.2))
+        prediction_plotting._draw_prediction_density_regions(
+            comparison_axis,
+            (positions[:, :, 0], positions[:, :, 1]),
+            np.concatenate(([0.0], offsets)),
+            color_by_time=True,
+            annotate_time=False,
+        )
+        for step in range(prediction_count):
+            reference = next(
+                item
+                for item in comparison_axis.collections
+                if item.get_gid() == f"posterior-predictive-density-region-0.5-t{step}"
+            )
+            step_color = reference.get_facecolor()[0, :3]
+            for level in (0.5, 0.9, 0.99):
+                region = regions[f"imm-predictive-region-{level:g}-t{step}"]
+                np.testing.assert_allclose(region.center, means[step] * scale)
+                radius = np.sqrt(chi2.ppf(level, df=2))
+                assert region.width == pytest.approx(4 * radius * scale)
+                assert region.height == pytest.approx(2 * radius * scale)
+                np.testing.assert_allclose(region.get_facecolor()[:3], step_color)
+                np.testing.assert_allclose(region.get_edgecolor()[:3], step_color)
+                assert region.get_edgecolor()[3] > region.get_facecolor()[3]
+            alphas = [
+                regions[f"imm-predictive-region-{level:g}-t{step}"].get_facecolor()[3]
+                for level in (0.5, 0.9, 0.99)
+            ]
+            assert alphas[0] > alphas[1] > alphas[2]
+            label = next(
+                text
+                for text in view.route_axis.texts
+                if text.get_text().startswith(f"h={step + 1} ")
+            )
+            assert label.get_text() == f"h={step + 1} (+{offsets[step]:g} s)"
+            np.testing.assert_allclose(label.xy, means[step] * scale)
+            np.testing.assert_allclose(to_rgb(label.get_color()), step_color)
+        assert view.current_state.stage.forecast is forecast
     finally:
         view.disable_navigation()
         view.figure.clear()
@@ -1468,9 +1546,9 @@ def test_imm_gaussian_approximation_fills_curves_and_labels_only_speed():
     view._draw()
 
     assert all(axis.collections for axis in view.motion_axes)
-    assert [text.get_text() for text in view.motion_axes[0].get_legend().get_texts()] == [
-        "Gaussian approximation"
-    ]
+    assert [
+        text.get_text() for text in view.motion_axes[0].get_legend().get_texts()
+    ] == ["Gaussian approximation"]
     assert all(axis.get_legend() is None for axis in view.motion_axes[1:])
     assert all(not axis.texts for axis in view.motion_axes[1:])
 
@@ -1539,12 +1617,12 @@ def test_imm_motion_panels_share_one_density_legend(mixture_backend):
     stage = _imm_mixture_stage() if mixture_backend else _imm_motion_stage()
     view = _headless_imm_panels(stage)
     if mixture_backend:
-        view.store.config = replace(view.store.config, posterior_representation="mixture")
+        view.store.config = replace(
+            view.store.config, posterior_representation="mixture"
+        )
     view._draw()
     curves = [axis.lines[0].get_xydata().copy() for axis in view.motion_axes]
-    expected_label = (
-        "Gaussian mixture" if mixture_backend else "Gaussian approximation"
-    )
+    expected_label = "Gaussian mixture" if mixture_backend else "Gaussian approximation"
     for show_legend in (True, False, True):
         view.store.config = replace(view.store.config, show_legend=show_legend)
         view._draw()

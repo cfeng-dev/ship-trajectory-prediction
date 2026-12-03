@@ -7,6 +7,7 @@ import tkinter as tk
 import numpy as np
 from bayesian_predictor.view import PredictorFigureCanvas as FigureCanvasTkAgg
 from matplotlib.backends.backend_tkagg import NavigationToolbar2Tk
+from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
 from matplotlib.layout_engine import LayoutEngine
 from matplotlib.patches import Ellipse, Patch
@@ -832,7 +833,9 @@ class IMMPlotView(tk.Frame):
                     label="Gaussian approximation",
                 )
                 axis.fill_between(x, density, color="#24557A", alpha=0.12)
-                axis.set_xlim(mixture_limits if mixture_limits is not None else (x[0], x[-1]))
+                axis.set_xlim(
+                    mixture_limits if mixture_limits is not None else (x[0], x[-1])
+                )
                 axis.set_ylim(bottom=0.0)
             if show_legend and sigma > 0:
                 axis.legend(loc="upper right", fontsize=8, framealpha=0.9)
@@ -1008,11 +1011,27 @@ class IMMPlotView(tk.Frame):
         covariances = np.asarray(stage.forecast.position_covariances) * scale**2
         if style == "none" or not probabilities or not len(means):
             return []
-        for mean, covariance in zip(means, covariances, strict=True):
-            self._draw_covariance_ellipses(axis, mean, covariance, probabilities)
+        step_colors = prediction_plotting._prediction_step_colors(len(means))
+        for time_index, (mean, covariance, color) in enumerate(
+            zip(means, covariances, step_colors, strict=True)
+        ):
+            self._draw_covariance_ellipses(
+                axis,
+                mean,
+                covariance,
+                probabilities,
+                color=color,
+                time_index=time_index,
+            )
+        prediction_plotting._label_prediction_horizons(
+            axis,
+            means,
+            np.asarray(stage.forecast.time_seconds) - stage.observation_time_seconds,
+            step_colors=step_colors,
+        )
         return [
             Patch(
-                facecolor=prediction_plotting.POSTERIOR_COLOR,
+                facecolor="0.4",
                 edgecolor="none",
                 alpha=_region_alpha(probability),
                 label=f"Covariance ellipse ({100 * probability:g} %)",
@@ -1020,7 +1039,9 @@ class IMMPlotView(tk.Frame):
             for probability in probabilities
         ]
 
-    def _draw_covariance_ellipses(self, axis, mean, covariance, probabilities) -> None:
+    def _draw_covariance_ellipses(
+        self, axis, mean, covariance, probabilities, *, color, time_index
+    ) -> None:
         covariance = _regularize_covariance(covariance)
         eigenvalues, eigenvectors = np.linalg.eigh(covariance)
         direction = eigenvectors[:, -1]
@@ -1033,11 +1054,14 @@ class IMMPlotView(tk.Frame):
                     width=2.0 * radius * np.sqrt(eigenvalues[-1]),
                     height=2.0 * radius * np.sqrt(eigenvalues[0]),
                     angle=angle,
-                    facecolor=prediction_plotting.POSTERIOR_COLOR,
-                    edgecolor=prediction_plotting.POSTERIOR_COLOR,
+                    facecolor=to_rgba(color, _region_alpha(probability)),
+                    edgecolor=to_rgba(color, 0.85),
                     linewidth=prediction_plotting.PREDICTION_REGION_EDGE_LINE_WIDTH,
-                    alpha=_region_alpha(probability),
+                    linestyle=prediction_plotting.PREDICTION_REGION_LINE_STYLES[
+                        probability
+                    ],
                     zorder=1,
+                    gid=f"imm-predictive-region-{probability:g}-t{time_index}",
                 )
             )
 
